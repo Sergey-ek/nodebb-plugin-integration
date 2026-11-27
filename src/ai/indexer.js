@@ -8,6 +8,8 @@ const Topics = require("../nodebb/topics");
 const Embeddings = require("./embeddings");
 const Qdrant = require("./qdrant");
 
+const postOperations = new Map();
+
 function createId(pid) {
     const hash = crypto
         .createHash("sha256")
@@ -28,32 +30,35 @@ function createId(pid) {
     ].join("-");
 }
 
-async function isAiEnabled() {
-    const settings = await Config.get();
-    return settings.aiProvider === "openai";
+function enqueuePostOperation(pid, operation) {
+    const previous = postOperations.get(pid) || Promise.resolve();
+    const current = previous.catch(() => {}).then(operation);
+
+    postOperations.set(pid, current);
+
+    return current.finally(() => {
+        if (postOperations.get(pid) === current) {
+            postOperations.delete(pid);
+        }
+    });
+}
+
+async function deletePostPoint(pid) {
+    await Qdrant.deletePoints([createId(pid)]);
+    return true;
 }
 
 async function removePost(pid) {
-    if (!(await isAiEnabled())) {
-        return false;
-    }
-
     pid = Number(pid);
 
     if (!Number.isSafeInteger(pid) || pid <= 0) {
         return false;
     }
 
-    await Qdrant.deletePoints([createId(pid)]);
-
-    return true;
+    return enqueuePostOperation(pid, () => deletePostPoint(pid));
 }
 
 async function indexPost(postOrPid) {
-    if (!(await isAiEnabled())) {
-        return false;
-    }
-
     const pid = Number(
         typeof postOrPid === "object"
             ? postOrPid?.pid
@@ -64,27 +69,20 @@ async function indexPost(postOrPid) {
         throw new TypeError("Invalid post ID");
     }
 
+    return enqueuePostOperation(pid, () => indexPostUnlocked(pid));
+}
+
+async function indexPostUnlocked(pid) {
+
     const meta = await Posts.getPostMeta(pid);
 
     if (!meta) {
-        await removePost(pid);
+        await deletePostPoint(pid);
         return false;
     }
 
-    const settings = await Config.get();
-    const cid = Number(meta.cid);
-
-    if (
-        meta.deleted === true ||
-        Number(meta.deleted) === 1 ||
-        !Number.isSafeInteger(cid) ||
-        cid <= 0 ||
-        (
-            Array.isArray(settings.excludedCategories) &&
-            settings.excludedCategories.includes(cid)
-        )
-    ) {
-        await removePost(pid);
+    if (meta.deleted === true || Number(meta.deleted) === 1) {
+        await deletePostPoint(pid);
         return false;
     }
 
@@ -93,7 +91,7 @@ async function indexPost(postOrPid) {
 
     if (
         !Number.isSafeInteger(tid) || tid <= 0 ||
-        !Number.isSafeInteger(uid) || uid <= 0
+        !Number.isSafeInteger(uid) || uid < 0
     ) {
         throw new Error("Invalid post metadata for post " + pid);
     }
@@ -101,7 +99,22 @@ async function indexPost(postOrPid) {
     const topic = await Topics.getTopic(tid);
 
     if (!topic || topic.deleted === true || Number(topic.deleted) === 1) {
-        await removePost(pid);
+        await deletePostPoint(pid);
+        return false;
+    }
+
+    const settings = await Config.get();
+    const cid = Number(topic.cid);
+
+    if (
+        !Number.isSafeInteger(cid) ||
+        cid <= 0 ||
+        (
+            Array.isArray(settings.excludedCategories) &&
+            settings.excludedCategories.includes(cid)
+        )
+    ) {
+        await deletePostPoint(pid);
         return false;
     }
 
@@ -110,7 +123,7 @@ async function indexPost(postOrPid) {
     const text = Embeddings.preparePost(post);
 
     if (!text) {
-        await removePost(pid);
+        await deletePostPoint(pid);
         return false;
     }
 
@@ -118,7 +131,7 @@ async function indexPost(postOrPid) {
 
     if (
         !Array.isArray(vector) ||
-        vector.length !== settings.embeddingSize ||
+        vector.length !== settings.embeddingDimensions ||
         !vector.every(Number.isFinite)
     ) {
         throw new Error("Invalid embedding returned for post " + pid);
@@ -148,13 +161,6 @@ async function indexPosts(pids = []) {
         throw new TypeError("Post IDs must be an array");
     }
 
-    if (!(await isAiEnabled())) {
-        return pids.map(postId => ({
-            pid: Number(postId),
-            indexed: false
-        }));
-    }
-
     const unique = [
         ...new Set(
             pids
@@ -172,15 +178,19 @@ async function indexPosts(pids = []) {
                 indexed: await indexPost(pid)
             });
         } catch (error) {
+            const message = error instanceof Error
+                ? error.message
+                : String(error);
+
             console.error(
                 `[Integration] indexing post ${pid} failed:`,
-                error.message
+                message
             );
 
             results.push({
                 pid,
                 indexed: false,
-                error: error.message
+                error: message
             });
         }
     }

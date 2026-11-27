@@ -142,7 +142,7 @@ describe("MCP tool registration", () => {
         );
     });
 
-    it("returns AI_DISABLED errors through MCP", async () => {
+    it("returns tool execution errors through MCP", async () => {
         const handlers = [];
         const server = {
             setRequestHandler(schema, handler) {
@@ -152,10 +152,8 @@ describe("MCP tool registration", () => {
 
         Tools.register(server, {
             async request() {
-                const error = new Error(
-                    "AI provider is disabled. Select OpenAI to enable semantic search."
-                );
-                error.code = "AI_DISABLED";
+                const error = new Error("Embedding service is unavailable.");
+                error.code = "EMBEDDINGS_UNAVAILABLE";
                 throw error;
             }
         });
@@ -170,7 +168,7 @@ describe("MCP tool registration", () => {
         assert.equal(result.isError, true);
         assert.equal(
             result.content[0].text,
-            "AI provider is disabled. Select OpenAI to enable semantic search."
+            "Embedding service is unavailable."
         );
     });
 });

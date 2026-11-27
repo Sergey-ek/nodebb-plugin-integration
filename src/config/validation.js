@@ -56,9 +56,35 @@ function validateNodebbUrl(value) {
     return validateHttpUrl(value, "NodeBB API URL");
 }
 
-function validateAiProvider(value) {
-    if (value !== "openai" && value !== "fake") {
-        throw new Error("AI provider must be openai or fake");
+function validateLlmTimeout(value) {
+    const timeout = Number(value);
+
+    if (!Number.isSafeInteger(timeout) || timeout < 1000 || timeout > 600000) {
+        throw new Error("LLM timeout must be between 1000 and 600000 milliseconds");
+    }
+
+    return timeout;
+}
+
+function validateEmbeddingDimensions(value) {
+    const dimensions = Number(value);
+
+    if (!Number.isSafeInteger(dimensions) || dimensions < 1) {
+        throw new Error(
+            "Embeddings dimensions must be a positive safe integer"
+        );
+    }
+
+    return dimensions;
+}
+
+function validateAiApiToken(value) {
+    if (typeof value !== "string" || /[\\r\\n\\s]/.test(value)) {
+        throw new Error("Invalid AI API Token");
+    }
+
+    if (value && !/^[a-f0-9]{64}$/.test(value)) {
+        throw new Error("AI API Token must be a 64-character hexadecimal token");
     }
 
     return value;
@@ -168,30 +194,71 @@ function normalize(values = {}, defaults) {
         result.authMode = defaults.authMode;
     }
 
+    // Independent LLM configuration.
     try {
-        result.aiProvider = validateAiProvider(result.aiProvider);
+        result.llmBaseUrl = validateHttpUrl(
+            result.llmBaseUrl,
+            "LLM Base URL"
+        );
     } catch {
-        result.aiProvider = defaults.aiProvider;
+        result.llmBaseUrl = defaults.llmBaseUrl;
     }
 
-    result.openaiApiKey =
-        typeof result.openaiApiKey === "string"
-            ? result.openaiApiKey.trim()
+    result.llmApiKey =
+        typeof result.llmApiKey === "string" ? result.llmApiKey.trim() : "";
+
+    result.llmModel =
+        typeof result.llmModel === "string" ? result.llmModel.trim() : "";
+
+    try {
+        result.llmTimeout = validateLlmTimeout(result.llmTimeout);
+    } catch {
+        result.llmTimeout = defaults.llmTimeout;
+    }
+
+    // Independent embeddings configuration.
+    try {
+        result.embeddingBaseUrl = validateHttpUrl(
+            result.embeddingBaseUrl,
+            "Embeddings Base URL"
+        );
+    } catch {
+        result.embeddingBaseUrl = defaults.embeddingBaseUrl;
+    }
+
+    result.embeddingApiKey =
+        typeof result.embeddingApiKey === "string"
+            ? result.embeddingApiKey.trim()
             : "";
 
-    result.openaiModel =
-        typeof result.openaiModel === "string" &&
-        result.openaiModel.trim()
-            ? result.openaiModel.trim()
-            : defaults.openaiModel;
+    result.embeddingModel =
+        typeof result.embeddingModel === "string"
+            ? result.embeddingModel.trim()
+            : "";
 
-    result.embeddingSize = Number(result.embeddingSize);
+    try {
+        result.embeddingDimensions = validateEmbeddingDimensions(
+            result.embeddingDimensions
+        );
+    } catch {
+        result.embeddingDimensions = defaults.embeddingDimensions;
+    }
 
-    if (
-        !Number.isSafeInteger(result.embeddingSize) ||
-        result.embeddingSize < 1
-    ) {
-        result.embeddingSize = defaults.embeddingSize;
+    result.embeddingSendDimensions =
+        Object.prototype.hasOwnProperty.call(result, "embeddingSendDimensions")
+            ? normalizeBoolean(result.embeddingSendDimensions)
+            : defaults.embeddingSendDimensions;
+
+    try {
+        result.embeddingTimeout = validateLlmTimeout(result.embeddingTimeout);
+    } catch {
+        result.embeddingTimeout = defaults.embeddingTimeout;
+    }
+
+    try {
+        result.aiApiToken = validateAiApiToken(result.aiApiToken || "");
+    } catch {
+        result.aiApiToken = "";
     }
 
     try {
@@ -246,6 +313,12 @@ function normalize(values = {}, defaults) {
             ? result.internalApiToken
             : "";
 
+    // Do not expose obsolete settings even if they exist in stored data.
+    delete result.aiProvider;
+    delete result.openaiApiKey;
+    delete result.openaiModel;
+    delete result.embeddingSize;
+
     return result;
 }
 
@@ -255,7 +328,9 @@ module.exports = {
     validateHttpUrl,
     validateQdrantUrl,
     validateNodebbUrl,
-    validateAiProvider,
+    validateLlmTimeout,
+    validateEmbeddingDimensions,
+    validateAiApiToken,
     validateAuthMode,
     validateMcpHost,
     validatePort,

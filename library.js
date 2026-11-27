@@ -48,6 +48,32 @@ function registerSocketHandlers() {
 
         return result;
     };
+
+    SocketPlugins.integration.regenerateAiApiToken = async function (socket) {
+        await SocketAdmin.before(socket, "admin.settings.set");
+        return Config.regenerateAiApiToken();
+    };
+
+    SocketPlugins.integration.listLlmModels = async function (socket) {
+        await SocketAdmin.before(socket, "admin.settings.set");
+
+        const AI = require("./src/ai");
+        return AI.LLM.listModels();
+    };
+
+    SocketPlugins.integration.startFullReindex = async function (socket) {
+        await SocketAdmin.before(socket, "admin.settings.set");
+
+        const Reindex = require("./src/ai/reindex");
+        return Reindex.start();
+    };
+
+    SocketPlugins.integration.getFullReindexStatus = async function (socket) {
+        await SocketAdmin.before(socket, "admin.settings.set");
+
+        const Reindex = require("./src/ai/reindex");
+        return Reindex.getStatus();
+    };
 }
 
 Plugin.init = async function (params = {}) {
@@ -96,6 +122,10 @@ Plugin.onTopicDelete = async function (data) {
 
 Plugin.onTopicRestore = async function (data) {
     return Events.topicRestore(data);
+};
+
+Plugin.topicMove = async function (data) {
+    return Events.topicMove(data);
 };
 
 

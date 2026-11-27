@@ -4,10 +4,20 @@ const crypto = require("crypto");
 const Validation = require("./validation");
 
 const DEFAULTS = Object.freeze({
-    aiProvider: "openai",
-    openaiApiKey: "",
-    openaiModel: "text-embedding-3-small",
-    embeddingSize: 1536,
+    llmBaseUrl: "https://api.openai.com/v1",
+    llmApiKey: "",
+    llmModel: "",
+    llmTimeout: 60000,
+
+    embeddingBaseUrl: "https://api.openai.com/v1",
+    embeddingApiKey: "",
+    embeddingModel: "",
+    embeddingDimensions: 1536,
+    embeddingSendDimensions: true,
+    embeddingTimeout: 60000,
+
+    aiApiToken: "",
+
     qdrantUrl: "http://qdrant:6333",
     collection: "nodebb_knowledge",
     excludedCategories: [],
@@ -75,6 +85,15 @@ async function get() {
 
     const settings = Validation.normalize(raw, DEFAULTS);
 
+    // Persist normalized settings when obsolete or unknown keys are present.
+    if (
+        Object.keys(raw).some(
+            key => !Object.prototype.hasOwnProperty.call(settings, key)
+        )
+    ) {
+        shouldSave = true;
+    }
+
     if (!settings.mcpBearerToken) {
         settings.mcpBearerToken = crypto.randomBytes(32).toString("base64url");
         shouldSave = true;
@@ -82,6 +101,11 @@ async function get() {
 
     if (!settings.internalApiToken) {
         settings.internalApiToken = crypto.randomBytes(48).toString("hex");
+        shouldSave = true;
+    }
+
+    if (!settings.aiApiToken) {
+        settings.aiApiToken = crypto.randomBytes(32).toString("hex");
         shouldSave = true;
     }
 
@@ -101,10 +125,17 @@ async function set(values = {}) {
     const next = { ...current };
 
     const allowed = [
-        "aiProvider",
-        "openaiApiKey",
-        "openaiModel",
-        "embeddingSize",
+        "llmBaseUrl",
+        "llmApiKey",
+        "llmModel",
+        "llmTimeout",
+        "embeddingBaseUrl",
+        "embeddingApiKey",
+        "embeddingModel",
+        "embeddingDimensions",
+        "embeddingSendDimensions",
+        "embeddingTimeout",
+        "aiApiToken",
         "qdrantUrl",
         "collection",
         "excludedCategories",
@@ -122,7 +153,11 @@ async function set(values = {}) {
         }
     }
 
-    for (const key of ["openaiApiKey", "mcpBearerToken"]) {
+    for (const key of [
+        "mcpBearerToken",
+        "llmApiKey",
+        "embeddingApiKey"
+    ]) {
         if (
             Object.prototype.hasOwnProperty.call(values, key) &&
             (typeof values[key] !== "string" || !values[key].trim())
@@ -135,8 +170,36 @@ async function set(values = {}) {
         next.authMode = Validation.validateAuthMode(values.authMode);
     }
 
-    if (Object.prototype.hasOwnProperty.call(values, "aiProvider")) {
-        next.aiProvider = Validation.validateAiProvider(values.aiProvider);
+    if (Object.prototype.hasOwnProperty.call(values, "llmBaseUrl")) {
+        next.llmBaseUrl = Validation.validateHttpUrl(
+            values.llmBaseUrl,
+            "LLM Base URL"
+        );
+    }
+
+    if (Object.prototype.hasOwnProperty.call(values, "embeddingBaseUrl")) {
+        next.embeddingBaseUrl = Validation.validateHttpUrl(
+            values.embeddingBaseUrl,
+            "Embeddings Base URL"
+        );
+    }
+
+    if (Object.prototype.hasOwnProperty.call(values, "llmTimeout")) {
+        next.llmTimeout = Validation.validateLlmTimeout(values.llmTimeout);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(values, "embeddingTimeout")) {
+        next.embeddingTimeout = Validation.validateLlmTimeout(values.embeddingTimeout);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(values, "embeddingDimensions")) {
+        next.embeddingDimensions = Validation.validateEmbeddingDimensions(
+            values.embeddingDimensions
+        );
+    }
+
+    if (Object.prototype.hasOwnProperty.call(values, "aiApiToken")) {
+        next.aiApiToken = Validation.validateAiApiToken(values.aiApiToken);
     }
 
     if (Object.prototype.hasOwnProperty.call(values, "qdrantUrl")) {
@@ -189,12 +252,20 @@ async function info() {
     const settings = await get();
 
     return {
-        aiProvider: settings.aiProvider,
-        aiProviderOpenai: settings.aiProvider === "openai",
-        aiProviderFake: settings.aiProvider === "fake",
-        openaiConfigured: Boolean(settings.openaiApiKey),
-        openaiModel: settings.openaiModel,
-        embeddingSize: settings.embeddingSize,
+        llmBaseUrl: settings.llmBaseUrl,
+        llmApiKeyConfigured: Boolean(settings.llmApiKey),
+        llmModel: settings.llmModel,
+        llmTimeout: settings.llmTimeout,
+
+        embeddingBaseUrl: settings.embeddingBaseUrl,
+        embeddingApiKeyConfigured: Boolean(settings.embeddingApiKey),
+        embeddingModel: settings.embeddingModel,
+        embeddingDimensions: settings.embeddingDimensions,
+        embeddingSendDimensions: settings.embeddingSendDimensions,
+        embeddingTimeout: settings.embeddingTimeout,
+
+        aiApiTokenConfigured: Boolean(settings.aiApiToken),
+
         qdrantUrl: settings.qdrantUrl,
         collection: settings.collection,
         excludedCategories: settings.excludedCategories,
@@ -218,8 +289,16 @@ async function adminInfo() {
     return {
         ...await info(),
         // This method is only used by authenticated ACP handlers.
-        mcpBearerToken: settings.mcpBearerToken
+        mcpBearerToken: settings.mcpBearerToken,
+        // Only authenticated ACP handlers may receive this token.
+        aiApiToken: settings.aiApiToken
     };
+}
+
+async function regenerateAiApiToken() {
+    const token = crypto.randomBytes(32).toString("hex");
+    await set({ aiApiToken: token });
+    return adminInfo();
 }
 
 async function regenerateBearerToken() {
@@ -234,5 +313,6 @@ module.exports = {
     set,
     info,
     adminInfo,
-    regenerateBearerToken
+    regenerateBearerToken,
+    regenerateAiApiToken
 };

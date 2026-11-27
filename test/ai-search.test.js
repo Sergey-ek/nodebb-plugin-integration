@@ -7,13 +7,13 @@ const proxyquire = require("proxyquire").noCallThru();
 function loadSearch(overrides = {}) {
     const calls = {
         postReads: [],
+        topicReads: [],
         postAcl: [],
         topicAcl: []
     };
 
     const settings = {
-        aiProvider: "openai",
-        embeddingSize: 3,
+        embeddingDimensions: 3,
         excludedCategories: []
     };
 
@@ -38,13 +38,24 @@ function loadSearch(overrides = {}) {
         "../nodebb/posts": {
             getPosts: async (pids, uid) => {
                 calls.postReads.push({ pids, uid });
+
                 return [{
                     pid: 10,
                     tid: 20,
                     uid: 2,
-                    cid: 3,
                     deleted: 0,
                     content: "Visible post"
+                }];
+            }
+        },
+        "../nodebb/topics": {
+            getTopics: async tids => {
+                calls.topicReads.push(tids);
+
+                return [{
+                    tid: 20,
+                    cid: 3,
+                    deleted: 0
                 }];
             }
         },
@@ -79,12 +90,14 @@ describe("AI semantic search", () => {
         assert.equal(result[0].tid, 20);
         assert.equal(result[0].cid, 3);
         assert.equal(result[0].content, "Visible post");
+
         assert.deepEqual(calls.postAcl, [{ pid: 10, uid: 5 }]);
         assert.deepEqual(calls.topicAcl, [{ tid: 20, uid: 5 }]);
         assert.deepEqual(calls.postReads, [{
             pids: [10],
             uid: 5
         }]);
+        assert.deepEqual(calls.topicReads, [[20]]);
     });
 
     it("does not retrieve post content when post ACL denies access", async () => {
@@ -95,10 +108,9 @@ describe("AI semantic search", () => {
             }
         });
 
-        const result = await Search.search("test query", 5);
-
-        assert.deepEqual(result, []);
+        assert.deepEqual(await Search.search("test query", 5), []);
         assert.equal(calls.postReads.length, 0);
+        assert.equal(calls.topicReads.length, 0);
     });
 
     it("does not retrieve post content when topic ACL denies access", async () => {
@@ -109,10 +121,9 @@ describe("AI semantic search", () => {
             }
         });
 
-        const result = await Search.search("test query", 5);
-
-        assert.deepEqual(result, []);
+        assert.deepEqual(await Search.search("test query", 5), []);
         assert.equal(calls.postReads.length, 0);
+        assert.equal(calls.topicReads.length, 0);
     });
 
     it("rejects a post whose current topic differs from Qdrant metadata", async () => {
@@ -122,7 +133,6 @@ describe("AI semantic search", () => {
                     pid: 10,
                     tid: 99,
                     uid: 2,
-                    cid: 3,
                     deleted: 0,
                     content: "Content from another topic"
                 }]
@@ -134,14 +144,11 @@ describe("AI semantic search", () => {
 
     it("rejects a post whose current category differs from Qdrant metadata", async () => {
         const { Search } = loadSearch({
-            "../nodebb/posts": {
-                getPosts: async () => [{
-                    pid: 10,
+            "../nodebb/topics": {
+                getTopics: async () => [{
                     tid: 20,
-                    uid: 2,
                     cid: 99,
-                    deleted: 0,
-                    content: "Content from another category"
+                    deleted: 0
                 }]
             }
         });
@@ -156,7 +163,6 @@ describe("AI semantic search", () => {
                     pid: 10,
                     tid: 20,
                     uid: 2,
-                    cid: 3,
                     deleted: 1,
                     content: "Deleted content"
                 }]
@@ -166,20 +172,125 @@ describe("AI semantic search", () => {
         assert.deepEqual(await Search.search("test query", 5), []);
     });
 
-    it("does not search when AI is disabled", async () => {
+    it("rejects deleted topics returned by NodeBB", async () => {
+        const { Search } = loadSearch({
+            "../nodebb/topics": {
+                getTopics: async () => [{
+                    tid: 20,
+                    cid: 3,
+                    deleted: 1
+                }]
+            }
+        });
+
+        assert.deepEqual(await Search.search("test query", 5), []);
+    });
+
+    it("rejects posts in currently excluded categories", async () => {
+        const { Search, settings } = loadSearch();
+
+        settings.excludedCategories = [3];
+
+        assert.deepEqual(await Search.search("test query", 5), []);
+    });
+
+    it("continues scanning candidates when earlier posts are stale", async () => {
+        const candidates = [
+            {
+                score: 0.99,
+                payload: {
+                    type: "post",
+                    pid: 10,
+                    tid: 20,
+                    cid: 3
+                }
+            },
+            {
+                score: 0.90,
+                payload: {
+                    type: "post",
+                    pid: 11,
+                    tid: 21,
+                    cid: 3
+                }
+            }
+        ];
+
+        const { Search, calls } = loadSearch({
+            "./qdrant": {
+                search: async () => candidates
+            },
+            "../nodebb/posts": {
+                getPosts: async () => [{
+                    pid: 11,
+                    tid: 21,
+                    uid: 2,
+                    deleted: 0,
+                    content: "Valid later post"
+                }]
+            },
+            "../nodebb/topics": {
+                getTopics: async () => [{
+                    tid: 21,
+                    cid: 3,
+                    deleted: 0
+                }]
+            }
+        });
+
+        const result = await Search.search("test query", 5, 1);
+
+        assert.equal(result.length, 1);
+        assert.equal(result[0].pid, 11);
+        assert.equal(result[0].content, "Valid later post");
+
+        assert.deepEqual(
+            calls.postAcl.map(item => item.pid),
+            [10, 11]
+        );
+        assert.deepEqual(
+            calls.topicAcl.map(item => item.tid),
+            [20, 21]
+        );
+    });
+
+    it("rejects malformed Qdrant candidates", async () => {
+        const { Search } = loadSearch({
+            "./qdrant": {
+                search: async () => [
+                    { payload: { type: "topic", pid: 10, tid: 20, cid: 3 } },
+                    { payload: { type: "post", pid: 0, tid: 20, cid: 3 } },
+                    { payload: { type: "post", pid: 10, tid: 20, cid: 0 } }
+                ]
+            }
+        });
+
+        assert.deepEqual(await Search.search("test query", 5), []);
+    });
+
+    it("returns no results when the topic lookup is malformed", async () => {
+        const { Search } = loadSearch({
+            "../nodebb/topics": {
+                getTopics: async () => null
+            }
+        });
+
+        assert.deepEqual(await Search.search("test query", 5), []);
+    });
+
+    it("searches independently of the obsolete global provider setting", async () => {
         const { Search } = loadSearch({
             "../config": {
                 get: async () => ({
-                    aiProvider: "fake",
-                    embeddingSize: 3,
+                    embeddingDimensions: 3,
                     excludedCategories: []
                 })
             }
         });
 
-        await assert.rejects(
-            Search.search("test query", 5),
-            error => error.code === "AI_DISABLED"
-        );
+        const result = await Search.search("test query", 5);
+
+        assert.equal(result.length, 1);
+        assert.equal(result[0].pid, 10);
     });
 });

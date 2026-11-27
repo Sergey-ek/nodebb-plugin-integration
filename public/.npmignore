@@ -1,1 +1,8 @@
+*.bak*
+**/*.bak*
+
+# Local OAuth test client
+oauth-test-client.json
+
+# Local OAuth test client
 oauth-test-client.json

@@ -42,6 +42,10 @@
       "method": "onTopicRestore"
     },
     {
+      "hook": "action:topic.move",
+      "method": "topicMove"
+    },
+    {
       "hook": "filter:admin.header.build",
       "method": "addAdminNavigation"
     },

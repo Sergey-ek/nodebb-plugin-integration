@@ -1,6 +1,6 @@
 {
   "name": "nodebb-plugin-integration",
-  "version": "0.6.3",
+  "version": "0.7.0",
   "description": "AI integration layer for NodeBB forums with MCP, semantic search, RAG and Qdrant knowledge pipeline",
   "main": "library.js",
   "license": "MIT",
@@ -44,7 +44,8 @@
     "dotenv": "^16.4.7",
     "ipaddr.js": "^2.5.0",
     "node-fetch": "^3.3.2",
-    "openai": "^6.45.0"
+    "openai": "^6.45.0",
+    "parse5": "^7.3.0"
   },
   "devDependencies": {
     "cross-env": "^10.0.0",

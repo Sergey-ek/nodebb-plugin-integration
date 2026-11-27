@@ -4,18 +4,13 @@ const Config = require("../config");
 const Embeddings = require("./embeddings");
 const Qdrant = require("./qdrant");
 const Posts = require("../nodebb/posts");
+const Topics = require("../nodebb/topics");
 const Privileges = require("../nodebb/privileges");
 
 const DEFAULT_LIMIT = 5;
 const MAX_LIMIT = 20;
 const OVERFETCH_FACTOR = 5;
-
-function createAiDisabledError() {
-    const error = new Error("AI provider is disabled. Select OpenAI to enable semantic search.");
-    error.code = "AI_DISABLED";
-    error.statusCode = 503;
-    return error;
-}
+const MAX_CANDIDATES = 100;
 
 function validateUid(uid) {
     uid = Number(uid);
@@ -37,12 +32,12 @@ function normalizeLimit(limit) {
     return Math.max(1, Math.min(limit, MAX_LIMIT));
 }
 
+function isDeleted(value) {
+    return value === true || Number(value) === 1;
+}
+
 async function search(query, uid, limit = DEFAULT_LIMIT) {
     const settings = await Config.get();
-
-    if (settings.aiProvider !== "openai") {
-        throw createAiDisabledError();
-    }
 
     if (typeof query !== "string" || !query.trim()) {
         return [];
@@ -51,15 +46,20 @@ async function search(query, uid, limit = DEFAULT_LIMIT) {
     uid = validateUid(uid);
     limit = normalizeLimit(limit);
 
-    const excludedCategories = Array.isArray(settings.excludedCategories)
-        ? settings.excludedCategories
-        : [];
+    const excludedCategories = new Set(
+        (Array.isArray(settings.excludedCategories)
+            ? settings.excludedCategories
+            : []
+        ).map(Number).filter(
+            cid => Number.isSafeInteger(cid) && cid > 0
+        )
+    );
 
     const vector = await Embeddings.create(query.trim());
 
     if (
         !Array.isArray(vector) ||
-        vector.length !== settings.embeddingSize ||
+        vector.length !== settings.embeddingDimensions ||
         !vector.every(Number.isFinite)
     ) {
         throw new Error("Invalid query embedding");
@@ -67,7 +67,7 @@ async function search(query, uid, limit = DEFAULT_LIMIT) {
 
     const candidates = await Qdrant.search(
         vector,
-        Math.min(limit * OVERFETCH_FACTOR, 100)
+        Math.min(limit * OVERFETCH_FACTOR, MAX_CANDIDATES)
     );
 
     if (!Array.isArray(candidates) || !candidates.length) {
@@ -77,7 +77,7 @@ async function search(query, uid, limit = DEFAULT_LIMIT) {
     const allowed = [];
 
     for (const candidate of candidates) {
-        const payload = candidate.payload || {};
+        const payload = candidate?.payload || {};
         const pid = Number(payload.pid);
         const tid = Number(payload.tid);
         const cid = Number(payload.cid);
@@ -91,7 +91,7 @@ async function search(query, uid, limit = DEFAULT_LIMIT) {
             continue;
         }
 
-        if (excludedCategories.includes(cid)) {
+        if (excludedCategories.has(cid)) {
             continue;
         }
 
@@ -110,39 +110,66 @@ async function search(query, uid, limit = DEFAULT_LIMIT) {
                     : 0
             });
         }
-
-        if (allowed.length >= limit) {
-            break;
-        }
     }
 
     if (!allowed.length) {
         return [];
     }
 
-    const posts = await Posts.getPosts(
-        allowed.map(item => item.pid),
-        uid
-    );
+    const [posts, topics] = await Promise.all([
+        Posts.getPosts(
+            allowed.map(item => item.pid),
+            uid
+        ),
+        Topics.getTopics(
+            [...new Set(allowed.map(item => item.tid))]
+        )
+    ]);
+
+    if (!Array.isArray(posts) || !Array.isArray(topics)) {
+        return [];
+    }
 
     const postsById = new Map(
-        posts.map(post => [Number(post.pid), post])
+        posts.filter(Boolean).map(post => [
+            Number(post.pid),
+            post
+        ])
+    );
+
+    const topicsById = new Map(
+        topics.filter(Boolean).map(topic => [
+            Number(topic.tid),
+            topic
+        ])
     );
 
     return allowed
         .map(item => {
             const post = postsById.get(item.pid);
+            const topic = topicsById.get(item.tid);
 
             if (
                 !post ||
-                post.deleted === true ||
-                Number(post.deleted) === 1 ||
+                !topic ||
+                isDeleted(post.deleted) ||
+                isDeleted(topic.deleted) ||
                 Number(post.pid) !== item.pid ||
                 Number(post.tid) !== item.tid ||
-                Number(post.cid) !== item.cid ||
+                Number(topic.tid) !== item.tid ||
                 !Number.isSafeInteger(Number(post.uid)) ||
-                Number(post.uid) <= 0 ||
-                excludedCategories.includes(Number(post.cid))
+                Number(post.uid) <= 0
+            ) {
+                return null;
+            }
+
+            const currentCid = Number(topic.cid);
+
+            if (
+                !Number.isSafeInteger(currentCid) ||
+                currentCid <= 0 ||
+                currentCid !== item.cid ||
+                excludedCategories.has(currentCid)
             ) {
                 return null;
             }
@@ -151,7 +178,7 @@ async function search(query, uid, limit = DEFAULT_LIMIT) {
                 pid: item.pid,
                 tid: item.tid,
                 uid: Number(post.uid),
-                cid: item.cid,
+                cid: currentCid,
                 score: item.score,
                 content: post.content
             };

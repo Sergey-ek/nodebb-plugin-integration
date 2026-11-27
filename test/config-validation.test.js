@@ -4,10 +4,16 @@ const assert = require("assert");
 const Validation = require("../src/config/validation");
 
 const DEFAULTS = {
-    aiProvider: "openai",
-    openaiApiKey: "",
-    openaiModel: "text-embedding-3-small",
-    embeddingSize: 1536,
+    llmBaseUrl: "https://api.openai.com/v1",
+    llmApiKey: "",
+    llmModel: "",
+    llmTimeout: 60000,
+    embeddingBaseUrl: "https://api.openai.com/v1",
+    embeddingApiKey: "",
+    embeddingModel: "",
+    embeddingDimensions: 1536,
+    embeddingSendDimensions: true,
+    embeddingTimeout: 60000,
     qdrantUrl: "http://qdrant:6333",
     collection: "nodebb_knowledge",
     excludedCategories: [],
@@ -158,33 +164,39 @@ describe("Configuration validation", function () {
         });
     });
 
-    describe("AI provider", function () {
-        it("accepts OpenAI and fake providers", function () {
-            assert.strictEqual(Validation.validateAiProvider("openai"), "openai");
-            assert.strictEqual(Validation.validateAiProvider("fake"), "fake");
+    describe("Embeddings dimensions", function () {
+        it("accepts positive safe integers", function () {
+            assert.strictEqual(
+                Validation.validateEmbeddingDimensions(1536),
+                1536
+            );
+            assert.strictEqual(
+                Validation.validateEmbeddingDimensions("1024"),
+                1024
+            );
+            assert.strictEqual(
+                Validation.validateEmbeddingDimensions(1),
+                1
+            );
         });
 
-        it("rejects unknown providers", function () {
-            for (const provider of ["", "local", "none", "FAKE", null, 1]) {
-                assert.throws(() => Validation.validateAiProvider(provider));
+        it("rejects invalid dimensions", function () {
+            for (const value of [
+                0, -1, 1.5, "abc", "", NaN, Infinity,
+                Number.MAX_SAFE_INTEGER + 1
+            ]) {
+                assert.throws(
+                    () => Validation.validateEmbeddingDimensions(value),
+                    `Expected rejection for ${String(value)}`
+                );
             }
-        });
-
-        it("preserves fake provider during normalization", function () {
-            const result = Validation.normalize({ aiProvider: "fake" }, DEFAULTS);
-            assert.strictEqual(result.aiProvider, "fake");
-        });
-
-        it("uses default provider for invalid values", function () {
-            const result = Validation.normalize({ aiProvider: "unknown" }, DEFAULTS);
-            assert.strictEqual(result.aiProvider, DEFAULTS.aiProvider);
         });
     });
 
     describe("Normalization", function () {
         it("uses defaults for invalid values", function () {
             const result = Validation.normalize({
-                embeddingSize: -1,
+                embeddingDimensions: -1,
                 qdrantUrl: "invalid",
                 collection: "bad collection",
                 mcpHost: "bad host",
@@ -194,7 +206,7 @@ describe("Configuration validation", function () {
                 mcpBearerToken: "short"
             }, DEFAULTS);
 
-            assert.strictEqual(result.embeddingSize, DEFAULTS.embeddingSize);
+            assert.strictEqual(result.embeddingDimensions, DEFAULTS.embeddingDimensions);
             assert.strictEqual(result.qdrantUrl, DEFAULTS.qdrantUrl);
             assert.strictEqual(result.collection, DEFAULTS.collection);
             assert.strictEqual(result.mcpHost, DEFAULTS.mcpHost);
@@ -202,6 +214,50 @@ describe("Configuration validation", function () {
             assert.strictEqual(result.mcpNodebbUrl, DEFAULTS.mcpNodebbUrl);
             assert.strictEqual(result.mcpServiceUid, 0);
             assert.strictEqual(result.mcpBearerToken, "");
+        });
+
+        it("defaults to sending the Embeddings dimensions parameter", function () {
+            const result = Validation.normalize({}, DEFAULTS);
+
+            assert.strictEqual(result.embeddingSendDimensions, true);
+        });
+
+        it("normalizes the Embeddings dimensions request option", function () {
+            assert.strictEqual(
+                Validation.normalize({ embeddingSendDimensions: false }, DEFAULTS)
+                    .embeddingSendDimensions,
+                false
+            );
+
+            assert.strictEqual(
+                Validation.normalize({ embeddingSendDimensions: "true" }, DEFAULTS)
+                    .embeddingSendDimensions,
+                true
+            );
+        });
+
+        it("keeps LLM and Embeddings configuration independent", function () {
+            const result = Validation.normalize({
+                llmBaseUrl: "https://llm.example.com/v1",
+                llmApiKey: "llm-key",
+                llmModel: "llm-model",
+                embeddingBaseUrl: "https://embeddings.example.com/v1",
+                embeddingApiKey: "embedding-key",
+                embeddingModel: "embedding-model",
+                embeddingDimensions: 1024
+            }, DEFAULTS);
+
+            assert.strictEqual(result.llmBaseUrl, "https://llm.example.com/v1");
+            assert.strictEqual(result.llmApiKey, "llm-key");
+            assert.strictEqual(result.llmModel, "llm-model");
+
+            assert.strictEqual(
+                result.embeddingBaseUrl,
+                "https://embeddings.example.com/v1"
+            );
+            assert.strictEqual(result.embeddingApiKey, "embedding-key");
+            assert.strictEqual(result.embeddingModel, "embedding-model");
+            assert.strictEqual(result.embeddingDimensions, 1024);
         });
 
         it("normalizes categories and removes duplicates", function () {

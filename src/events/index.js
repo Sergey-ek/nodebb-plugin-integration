@@ -1,13 +1,14 @@
 "use strict";
 
-const Config = require("../config");
 const Indexer = require("../ai/indexer");
 const Topics = require("../nodebb/topics");
 
 let initialized = false;
 
 function getPostId(data) {
-    return Number(data?.post?.pid || data?.pid || 0);
+    const pid = Number(data?.post?.pid || data?.pid || 0);
+
+    return Number.isSafeInteger(pid) && pid > 0 ? pid : 0;
 }
 
 function getPostIds(data) {
@@ -22,16 +23,7 @@ function getPostIds(data) {
     ];
 }
 
-async function isAiEnabled() {
-    const settings = await Config.get();
-    return settings.aiProvider === "openai";
-}
-
 async function indexEvent(data) {
-    if (!(await isAiEnabled())) {
-        return data;
-    }
-
     const pid = getPostId(data);
 
     if (!pid) {
@@ -51,10 +43,6 @@ async function indexEvent(data) {
 }
 
 async function removeEvent(data) {
-    if (!(await isAiEnabled())) {
-        return data;
-    }
-
     const pid = getPostId(data);
 
     if (!pid) {
@@ -74,10 +62,6 @@ async function removeEvent(data) {
 }
 
 async function purgePosts(data) {
-    if (!(await isAiEnabled())) {
-        return data;
-    }
-
     const pids = getPostIds(data);
 
     for (const pid of pids) {
@@ -95,10 +79,6 @@ async function purgePosts(data) {
 }
 
 async function topicDelete(data) {
-    if (!(await isAiEnabled())) {
-        return data;
-    }
-
     const tid = Number(data?.topic?.tid || data?.tid || 0);
 
     if (!Number.isSafeInteger(tid) || tid <= 0) {
@@ -129,10 +109,6 @@ async function topicDelete(data) {
 }
 
 async function topicRestore(data) {
-    if (!(await isAiEnabled())) {
-        return data;
-    }
-
     const tid = Number(data?.topic?.tid || data?.tid || 0);
 
     if (!Number.isSafeInteger(tid) || tid <= 0) {
@@ -145,6 +121,26 @@ async function topicRestore(data) {
     } catch (error) {
         console.error(
             `[Integration] topic restoration failed (${tid}):`,
+            error.message
+        );
+    }
+
+    return data;
+}
+
+async function topicMove(data) {
+    const tid = Number(data?.tid || 0);
+
+    if (!Number.isSafeInteger(tid) || tid <= 0) {
+        return data;
+    }
+
+    try {
+        const pids = await Topics.getTopicPids(tid);
+        await Indexer.indexPosts(pids);
+    } catch (error) {
+        console.error(
+            `[Integration] topic reindexing after move failed (${tid}):`,
             error.message
         );
     }
@@ -170,5 +166,6 @@ module.exports = {
     postRestore: indexEvent,
     postsPurge: purgePosts,
     topicDelete,
-    topicRestore
+    topicRestore,
+    topicMove
 };

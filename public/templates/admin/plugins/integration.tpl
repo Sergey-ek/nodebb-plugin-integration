@@ -9,62 +9,122 @@
 
     <form role="form">
 
-        <h3>{{tx("integration:admin-ai-provider")}}</h3>
+        <h3>{{tx("integration:admin-llm")}}</h3>
 
         <div class="mb-3">
-            <label class="form-label">{{tx("integration:admin-provider")}}</label>
-            <select class="form-select" name="aiProvider">
-                <option value="openai" <!-- IF settings.aiProviderOpenai -->selected<!-- ENDIF settings.aiProviderOpenai -->>
-                    {{tx("integration:admin-openai")}}
-                </option>
-                <option value="fake" <!-- IF settings.aiProviderFake -->selected<!-- ENDIF settings.aiProviderFake -->>
-                    {{tx("integration:admin-fake-provider")}}
-                </option>
-            </select>
-            <div class="form-text">
-                {{tx("integration:admin-fake-help")}}
-            </div>
+            <label class="form-label">{{tx("integration:admin-llm-url")}}</label>
+            <input class="form-control" name="llmBaseUrl" value="{settings.llmBaseUrl}" />
         </div>
 
-        <h3>{{tx("integration:admin-openai")}}</h3>
-
         <div class="mb-3">
-            <label class="form-label">{{tx("integration:admin-openai-key")}}</label>
+            <label class="form-label">{{tx("integration:admin-llm-key")}}</label>
             <input
                 type="password"
                 class="form-control"
-                name="openaiApiKey"
+                name="llmApiKey"
                 autocomplete="new-password"
                 placeholder="{{tx("integration:admin-keep-key")}}"
             />
-            <!-- IF settings.openaiConfigured -->
+            <!-- IF settings.llmApiKeyConfigured -->
             <div class="form-text text-success">{{tx("integration:admin-key-configured")}}</div>
             <!-- ELSE -->
             <div class="form-text">{{tx("integration:admin-key-not-configured")}}</div>
-            <!-- ENDIF settings.openaiConfigured -->
+            <!-- ENDIF settings.llmApiKeyConfigured -->
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">{{tx("integration:admin-llm-model")}}</label>
+            <div class="input-group">
+                <input class="form-control" name="llmModel" value="{settings.llmModel}" />
+                <button class="btn btn-outline-secondary" type="button" id="listLlmModels">
+                    {{tx("integration:admin-list-models")}}
+                </button>
+            </div>
+            <div class="form-text" id="llm-model-status"></div>
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">{{tx("integration:admin-llm-timeout")}}</label>
+            <input class="form-control" type="number" name="llmTimeout"
+                value="{settings.llmTimeout}" min="1000" max="600000" />
+        </div>
+
+        <hr />
+
+        <h3>{{tx("integration:admin-embeddings")}}</h3>
+
+        <div class="mb-3">
+            <label class="form-label">{{tx("integration:admin-embedding-url")}}</label>
+            <input class="form-control" name="embeddingBaseUrl"
+                value="{settings.embeddingBaseUrl}" />
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">{{tx("integration:admin-embedding-key")}}</label>
+            <input type="password" class="form-control" name="embeddingApiKey"
+                autocomplete="new-password"
+                placeholder="{{tx("integration:admin-keep-key")}}" />
+            <!-- IF settings.embeddingApiKeyConfigured -->
+            <div class="form-text text-success">{{tx("integration:admin-key-configured")}}</div>
+            <!-- ELSE -->
+            <div class="form-text">{{tx("integration:admin-key-not-configured")}}</div>
+            <!-- ENDIF settings.embeddingApiKeyConfigured -->
         </div>
 
         <div class="mb-3">
             <label class="form-label">{{tx("integration:admin-embedding-model")}}</label>
-            <input
-                class="form-control"
-                name="openaiModel"
-                value="{settings.openaiModel}"
-            />
+            <input class="form-control" name="embeddingModel"
+                value="{settings.embeddingModel}" />
         </div>
 
         <div class="mb-3">
             <label class="form-label">{{tx("integration:admin-embedding-dimensions")}}</label>
+            <input class="form-control" type="number" name="embeddingDimensions"
+                value="{settings.embeddingDimensions}" min="1" />
+            <div class="form-text">{{tx("integration:admin-embedding-help")}}</div>
+        </div>
+
+        <div class="mb-3 form-check">
             <input
-                class="form-control"
-                type="number"
-                name="embeddingSize"
-                value="{settings.embeddingSize}"
-                min="1"
+                class="form-check-input"
+                type="checkbox"
+                name="embeddingSendDimensions"
+                id="embeddingSendDimensions"
+                <!-- IF settings.embeddingSendDimensions -->
+                checked
+                <!-- ENDIF settings.embeddingSendDimensions -->
             />
+            <label class="form-check-label" for="embeddingSendDimensions">
+                {{tx("integration:admin-embedding-send-dimensions")}}
+            </label>
             <div class="form-text">
-                {{tx("integration:admin-embedding-help")}}
+                {{tx("integration:admin-embedding-send-dimensions-help")}}
             </div>
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">{{tx("integration:admin-embedding-timeout")}}</label>
+            <input class="form-control" type="number" name="embeddingTimeout"
+                value="{settings.embeddingTimeout}" min="1000" max="600000" />
+        </div>
+
+        <hr />
+
+        <h3>{{tx("integration:admin-ai-api")}}</h3>
+        <div class="mb-3">
+            <label class="form-label">{{tx("integration:admin-ai-api-token")}}</label>
+            <div class="input-group">
+                <input class="form-control" type="text" id="aiApiToken"
+                    value="{settings.aiApiToken}" readonly autocomplete="off"
+                    spellcheck="false" />
+                <button class="btn btn-outline-secondary" type="button" id="copyAiApiToken">
+                    <i class="fa fa-copy"></i> {{tx("integration:admin-copy")}}
+                </button>
+                <button class="btn btn-outline-warning" type="button" id="regenerateAiApiToken">
+                    <i class="fa fa-refresh"></i> {{tx("integration:admin-regenerate")}}
+                </button>
+            </div>
+            <div class="form-text">{{tx("integration:admin-ai-api-help")}}</div>
         </div>
 
         <hr />
@@ -110,6 +170,21 @@
             <div class="form-text">
                 {{tx("integration:admin-excluded-help")}}
             </div>
+        </div>
+
+        <div class="mb-3">
+            <button type="button" class="btn btn-warning" id="startFullReindex">
+                {{tx("integration:admin-reindex-start")}}
+            </button>
+            <div class="form-text">
+                {{tx("integration:admin-reindex-help")}}
+            </div>
+            <div
+                id="full-reindex-status"
+                class="small mt-2"
+                role="status"
+                aria-live="polite"
+            ></div>
         </div>
 
         <hr />

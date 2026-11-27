@@ -122,7 +122,9 @@ function createHarness(options = {}) {
         consentTtl: null,
         loadedConsentId: null,
         approvedConsent: null,
-        consumedConsent: null
+        consumedConsent: null,
+        consentCreateAttempts: 0,
+        codeCreateAttempts: 0
     };
 
     const metadata = options.metadata || {
@@ -140,11 +142,17 @@ function createHarness(options = {}) {
     const storage = {
         async getConsentTransaction(id) {
             captured.loadedConsentId = id;
+            if (options.getConsentError) {
+                throw new Error("Consent storage unavailable");
+            }
             return options.consentTransaction || null;
         },
 
         async approveConsentTransaction(id, expected, grantData) {
             captured.approvedConsent = { id, expected, grantData };
+            if (options.approvalError) {
+                throw new Error("Consent approval failed");
+            }
             return options.approvalResult === undefined ?
                 { status: "approved", grant: { uid: 42 } } :
                 options.approvalResult;
@@ -152,6 +160,9 @@ function createHarness(options = {}) {
 
         async consumeConsentTransaction(id, expected) {
             captured.consumedConsent = { id, expected };
+            if (options.consumeError) {
+                throw new Error("Consent consumption failed");
+            }
             return options.consumeResult === undefined ?
                 true : options.consumeResult;
         },
@@ -171,23 +182,52 @@ function createHarness(options = {}) {
         },
 
         async createConsentTransaction(id, data, ttl) {
+            captured.consentCreateAttempts += 1;
             captured.consentId = id;
             captured.consentTransaction = data;
             captured.consentTtl = ttl;
+
+            if (options.consentStorageError) {
+                throw new Error("Consent transaction storage failed");
+            }
+
+            if (Array.isArray(options.consentResults)) {
+                return options.consentResults[
+                    captured.consentCreateAttempts - 1
+                ] ?? false;
+            }
+
             return options.consentResult === undefined ?
                 true : options.consentResult;
         },
 
         async createAuthorizationCode(hash, record, ttl) {
+            captured.codeCreateAttempts += 1;
             captured.codeHash = hash;
             captured.codeRecord = record;
             captured.ttl = ttl;
+
+            if (options.codeStorageError) {
+                throw new Error("Authorization code storage failed");
+            }
+
+            if (Array.isArray(options.codeResults)) {
+                return options.codeResults[
+                    captured.codeCreateAttempts - 1
+                ] ?? false;
+            }
+
             return options.storageResult === undefined ?
                 true : options.storageResult;
         }
     };
 
     const route = proxyquire("../src/routes/oauth", {
+        "../i18n": {
+            translate: async (req, res, key) =>
+                key === "error-session-mismatch" ?
+                    "A different browser session is required." : key
+        },
         "../nodebb/meta": {
             getPublicUrl: () => "https://forum.example.com"
         },
@@ -199,7 +239,9 @@ function createHarness(options = {}) {
                     throw new Error("Metadata fetch failed");
                 }
 
-                return metadata;
+                return options.metadataClientId ?
+                    { ...metadata, clientId: options.metadataClientId } :
+                    metadata;
             }
         },
         "../oauth/client-metadata": {
@@ -886,4 +928,612 @@ describe("OAuth routes", function () {
         });
     });
 
+});
+
+describe("OAuth authorization request validation", function () {
+    function setAuthorizeParams(req, update) {
+        const url = new URL(req.url, "http://nodebb.invalid");
+        update(url.searchParams);
+        req.url = `${url.pathname}${url.search}`;
+    }
+
+    it("rejects duplicate client_id parameters", async function () {
+        const { route, captured } = createHarness();
+        const req = createBrowserRequest();
+
+        setAuthorizeParams(req, params => {
+            params.append("client_id", "https://another-client.example/metadata.json");
+        });
+
+        const res = createResponse();
+        await route.authorize(req, res);
+
+        assert.equal(res.statusCode, 400);
+        assert.deepStrictEqual(res.body, { error: "invalid_request" });
+        assert.equal(captured.fetchClientId, null);
+        assert.equal(captured.codeRecord, null);
+    });
+
+    it("rejects duplicate state without reflecting either value", async function () {
+        const { route, captured } = createHarness();
+        const req = createBrowserRequest();
+
+        setAuthorizeParams(req, params => {
+            params.append("state", "second-state");
+        });
+
+        const res = createResponse();
+        await route.authorize(req, res);
+
+        assert.equal(res.redirectCode, 302);
+
+        const destination = new URL(res.redirectUrl);
+        assert.equal(destination.searchParams.get("error"), "invalid_request");
+        assert.equal(destination.searchParams.has("state"), false);
+        assert.equal(captured.codeRecord, null);
+    });
+
+    it("rejects an unsupported response_type", async function () {
+        const { route, captured } = createHarness();
+        const req = createBrowserRequest();
+
+        setAuthorizeParams(req, params => {
+            params.set("response_type", "token");
+        });
+
+        const res = createResponse();
+        await route.authorize(req, res);
+
+        const destination = new URL(res.redirectUrl);
+        assert.equal(destination.searchParams.get("error"), "unsupported_response_type");
+        assert.equal(destination.searchParams.get("state"), "test-state");
+        assert.equal(captured.codeRecord, null);
+    });
+
+    it("rejects unsupported scopes", async function () {
+        const { route, captured } = createHarness();
+        const req = createBrowserRequest();
+
+        setAuthorizeParams(req, params => {
+            params.set("scope", "mcp profile");
+        });
+
+        const res = createResponse();
+        await route.authorize(req, res);
+
+        const destination = new URL(res.redirectUrl);
+        assert.equal(destination.searchParams.get("error"), "invalid_scope");
+        assert.equal(destination.searchParams.get("state"), "test-state");
+        assert.equal(captured.codeRecord, null);
+        assert.equal(captured.consentTransaction, null);
+    });
+
+    it("rejects a PKCE challenge method other than S256", async function () {
+        const { route, captured } = createHarness();
+        const req = createBrowserRequest();
+
+        setAuthorizeParams(req, params => {
+            params.set("code_challenge_method", "plain");
+        });
+
+        const res = createResponse();
+        await route.authorize(req, res);
+
+        const destination = new URL(res.redirectUrl);
+        assert.equal(destination.searchParams.get("error"), "invalid_request");
+        assert.equal(captured.codeRecord, null);
+    });
+
+    it("rejects an authorization URL with an unexpected path", async function () {
+        const { route, captured } = createHarness();
+        const req = createBrowserRequest({
+            url: "/another/path?client_id=https%3A%2F%2Fclient.example.com%2Fmetadata.json"
+        });
+
+        const res = createResponse();
+        await route.authorize(req, res);
+
+        assert.equal(res.statusCode, 400);
+        assert.deepStrictEqual(res.body, { error: "invalid_request" });
+        assert.equal(captured.fetchClientId, null);
+    });
+
+    it("returns a server error when saving the login return path fails", async function () {
+        const { route, captured } = createHarness();
+        const req = createBrowserRequest({
+            loggedIn: false,
+            session: {
+                passport: { user: 42 },
+                save(callback) {
+                    callback(new Error("Session store unavailable"));
+                }
+            }
+        });
+
+        const previousNodebb = global.nodebb;
+        global.nodebb = {
+            require(name) {
+                assert.equal(name, "nconf");
+                return { get: key => key === "relative_path" ? "" : undefined };
+            }
+        };
+
+        const originalError = console.error;
+        console.error = () => {};
+
+        const res = createResponse();
+
+        try {
+            await route.authorize(req, res);
+        } finally {
+            console.error = originalError;
+            if (previousNodebb === undefined) {
+                delete global.nodebb;
+            } else {
+                global.nodebb = previousNodebb;
+            }
+        }
+
+        assert.equal(res.statusCode, 500);
+        assert.deepStrictEqual(res.body, { error: "server_error" });
+        assert.equal(res.redirectUrl, null);
+        assert.equal(captured.fetchClientId, null);
+    });
+});
+
+describe("OAuth consent validation", function () {
+    it("rejects duplicate transaction parameters", async function () {
+        const transaction = createConsentTransaction();
+        const { route, captured } = createHarness({
+            consentTransaction: transaction
+        });
+
+        const req = createConsentRequest("a".repeat(64));
+        const url = new URL(req.url, "http://nodebb.invalid");
+        url.searchParams.append("transaction", "b".repeat(64));
+        req.url = `${url.pathname}${url.search}`;
+
+        const res = createResponse();
+        await route.consent(req, res);
+
+        assert.equal(res.statusCode, 400);
+        assert.equal(res.renderedView, "oauth/consent");
+        assert.equal(captured.loadedConsentId, null);
+    });
+
+    it("returns 503 when client metadata is unavailable on the consent page", async function () {
+        const transaction = createConsentTransaction();
+        const { route } = createHarness({
+            consentTransaction: transaction,
+            fetchError: true
+        });
+
+        const res = createResponse();
+        await route.consent(createConsentRequest("c".repeat(64)), res);
+
+        assert.equal(res.statusCode, 503);
+        assert.equal(res.renderedView, "oauth/consent");
+        assert.equal(res.renderedData.errorMessage, "error-client-unavailable");
+    });
+
+    it("rejects a consent decision with the wrong content type", async function () {
+        const transaction = createConsentTransaction();
+        const { route, captured } = createHarness({
+            consentTransaction: transaction
+        });
+
+        const req = createConsentPostRequest("d".repeat(64), "approve");
+        req.headers["content-type"] = "application/json";
+
+        const res = createResponse();
+        await route.consentDecision(req, res);
+
+        assert.equal(res.statusCode, 400);
+        assert.equal(res.renderedData.errorMessage, "error-invalid-form");
+        assert.equal(captured.approvedConsent, null);
+        assert.equal(captured.consumedConsent, null);
+        assert.equal(captured.codeRecord, null);
+    });
+
+    it("does not redirect after a denied transaction could not be consumed", async function () {
+        const transaction = createConsentTransaction();
+        const { route, captured } = createHarness({
+            consentTransaction: transaction,
+            consumeResult: false
+        });
+
+        const res = createResponse();
+        await route.consentDecision(
+            createConsentPostRequest("e".repeat(64), "deny"),
+            res
+        );
+
+        assert.equal(res.statusCode, 400);
+        assert.equal(res.renderedData.errorMessage, "error-transaction-used");
+        assert.equal(captured.consumedConsent.id, "e".repeat(64));
+        assert.equal(captured.approvedConsent, null);
+        assert.equal(captured.codeRecord, null);
+        assert.equal(res.redirectUrl, null);
+    });
+});
+
+describe("OAuth storage retry and metadata failures", function () {
+    it("stops after three failed consent transaction creation attempts", async function () {
+        const { route, captured } = createHarness({
+            clientGrant: { enabled: false, version: 1 },
+            consentResults: [false, false, false]
+        });
+
+        const req = createBrowserRequest();
+        const res = createResponse();
+
+        const originalError = console.error;
+        console.error = () => {};
+
+        try {
+            await route.authorize(req, res);
+        } finally {
+            console.error = originalError;
+        }
+
+        assert.equal(captured.consentCreateAttempts, 3);
+        assert.equal(captured.codeCreateAttempts, 0);
+        assert.equal(res.redirectCode, 302);
+
+        const destination = new URL(res.redirectUrl);
+        assert.equal(destination.searchParams.get("error"), "server_error");
+        assert.equal(destination.searchParams.get("state"), "test-state");
+    });
+
+    it("stops after three failed authorization code creation attempts during direct authorization", async function () {
+        const { route, captured } = createHarness({
+            codeResults: [false, false, false]
+        });
+
+        const req = createBrowserRequest();
+        const res = createResponse();
+
+        const originalError = console.error;
+        console.error = () => {};
+
+        try {
+            await route.authorize(req, res);
+        } finally {
+            console.error = originalError;
+        }
+
+        assert.equal(captured.codeCreateAttempts, 3);
+        assert.equal(captured.consentCreateAttempts, 0);
+        assert.equal(res.redirectCode, 302);
+
+        const destination = new URL(res.redirectUrl);
+        assert.equal(destination.searchParams.get("error"), "server_error");
+        assert.equal(destination.searchParams.get("state"), "test-state");
+    });
+
+    it("stops after three failed authorization code creation attempts after consent approval", async function () {
+        const transaction = createConsentTransaction();
+        const { route, captured } = createHarness({
+            consentTransaction: transaction,
+            codeResults: [false, false, false]
+        });
+
+        const req = createConsentPostRequest("f".repeat(64), "approve");
+        const res = createResponse();
+
+        const originalError = console.error;
+        console.error = () => {};
+
+        try {
+            await route.consentDecision(req, res);
+        } finally {
+            console.error = originalError;
+        }
+
+        assert.equal(captured.approvedConsent.id, "f".repeat(64));
+        assert.equal(captured.codeCreateAttempts, 3);
+        assert.equal(res.statusCode, 500);
+        assert.equal(res.renderedView, "oauth/consent");
+        assert.equal(res.renderedData.errorMessage, "error-consent-process");
+        assert.equal(res.redirectUrl, null);
+    });
+
+    it("rejects metadata whose client ID differs from the requested client ID", async function () {
+        const { route, captured } = createHarness({
+            metadataClientId: "https://different-client.example/metadata.json"
+        });
+
+        const req = createBrowserRequest();
+        const res = createResponse();
+
+        await route.authorize(req, res);
+
+        assert.equal(
+            captured.fetchClientId,
+            "https://client.example.com/metadata.json"
+        );
+        assert.equal(res.statusCode, 400);
+        assert.deepStrictEqual(res.body, { error: "invalid_client" });
+        assert.equal(captured.codeCreateAttempts, 0);
+        assert.equal(captured.consentCreateAttempts, 0);
+    });
+});
+
+describe("OAuth consent transaction integrity and storage errors", function () {
+    async function runQuietly(callback) {
+        const originalError = console.error;
+        console.error = () => {};
+
+        try {
+            return await callback();
+        } finally {
+            console.error = originalError;
+        }
+    }
+
+    it("rejects a consent transaction with an invalid user ID", async function () {
+        const transaction = {
+            ...createConsentTransaction(),
+            uid: 0
+        };
+
+        const { route, captured } = createHarness({
+            consentTransaction: transaction
+        });
+
+        const res = createResponse();
+
+        await route.consent(createConsentRequest("a".repeat(64)), res);
+
+        assert.equal(res.statusCode, 400);
+        assert.equal(res.renderedData.errorMessage, "error-invalid-transaction");
+        assert.equal(captured.loadedConsentId, "a".repeat(64));
+    });
+
+    it("rejects a consent transaction with a malformed metadata fingerprint", async function () {
+        const transaction = {
+            ...createConsentTransaction(),
+            metadataFingerprint: "invalid"
+        };
+
+        const { route, captured } = createHarness({
+            consentTransaction: transaction
+        });
+
+        const res = createResponse();
+
+        await route.consent(createConsentRequest("b".repeat(64)), res);
+
+        assert.equal(res.statusCode, 400);
+        assert.equal(res.renderedData.errorMessage, "error-invalid-transaction");
+        assert.equal(captured.loadedConsentId, "b".repeat(64));
+    });
+
+    it("does not issue a code for a corrupted transaction submitted for approval", async function () {
+        const transaction = {
+            ...createConsentTransaction(),
+            scopes: ["mcp", "admin"]
+        };
+
+        const { route, captured } = createHarness({
+            consentTransaction: transaction
+        });
+
+        const res = createResponse();
+
+        await route.consentDecision(
+            createConsentPostRequest("c".repeat(64), "approve"),
+            res
+        );
+
+        assert.equal(res.statusCode, 400);
+        assert.equal(res.renderedData.errorMessage, "error-invalid-transaction");
+        assert.equal(captured.approvedConsent, null);
+        assert.equal(captured.codeCreateAttempts, 0);
+    });
+
+    it("renders a storage error when loading the consent page fails", async function () {
+        const { route, captured } = createHarness({
+            getConsentError: true
+        });
+
+        const res = createResponse();
+
+        await runQuietly(() =>
+            route.consent(createConsentRequest("d".repeat(64)), res)
+        );
+
+        assert.equal(res.statusCode, 500);
+        assert.equal(res.renderedData.errorMessage, "error-consent-load");
+        assert.equal(captured.loadedConsentId, "d".repeat(64));
+        assert.equal(captured.codeCreateAttempts, 0);
+    });
+
+    it("renders a storage error when loading a consent decision fails", async function () {
+        const { route, captured } = createHarness({
+            getConsentError: true
+        });
+
+        const res = createResponse();
+
+        await runQuietly(() =>
+            route.consentDecision(
+                createConsentPostRequest("e".repeat(64), "approve"),
+                res
+            )
+        );
+
+        assert.equal(res.statusCode, 500);
+        assert.equal(res.renderedData.errorMessage, "error-consent-process");
+        assert.equal(captured.loadedConsentId, "e".repeat(64));
+        assert.equal(captured.approvedConsent, null);
+        assert.equal(captured.codeCreateAttempts, 0);
+    });
+
+    it("renders an error when atomic consent approval fails", async function () {
+        const transaction = createConsentTransaction();
+        const { route, captured } = createHarness({
+            consentTransaction: transaction,
+            approvalError: true
+        });
+
+        const res = createResponse();
+
+        await runQuietly(() =>
+            route.consentDecision(
+                createConsentPostRequest("f".repeat(64), "approve"),
+                res
+            )
+        );
+
+        assert.equal(res.statusCode, 500);
+        assert.equal(res.renderedData.errorMessage, "error-consent-process");
+        assert.equal(captured.approvedConsent.id, "f".repeat(64));
+        assert.equal(captured.codeCreateAttempts, 0);
+    });
+
+    it("renders an error when consuming a denied consent transaction fails", async function () {
+        const transaction = createConsentTransaction();
+        const { route, captured } = createHarness({
+            consentTransaction: transaction,
+            consumeError: true
+        });
+
+        const res = createResponse();
+
+        await runQuietly(() =>
+            route.consentDecision(
+                createConsentPostRequest("1".repeat(64), "deny"),
+                res
+            )
+        );
+
+        assert.equal(res.statusCode, 500);
+        assert.equal(res.renderedData.errorMessage, "error-consent-process");
+        assert.equal(captured.consumedConsent.id, "1".repeat(64));
+        assert.equal(res.redirectUrl, null);
+        assert.equal(captured.codeCreateAttempts, 0);
+    });
+});
+
+describe("OAuth browser session and state boundaries", function () {
+    function setState(req, state) {
+        const url = new URL(req.url, "http://nodebb.invalid");
+        url.searchParams.set("state", state);
+        req.url = `${url.pathname}${url.search}`;
+    }
+
+    async function withLoginSession(callback) {
+        const previousNodebb = global.nodebb;
+        global.nodebb = {
+            require(name) {
+                assert.equal(name, "nconf");
+                return {
+                    get: key => key === "relative_path" ? "" : undefined
+                };
+            }
+        };
+
+        try {
+            return await callback();
+        } finally {
+            if (previousNodebb === undefined) {
+                delete global.nodebb;
+            } else {
+                global.nodebb = previousNodebb;
+            }
+        }
+    }
+
+    function addSessionSave(req) {
+        req.session.save = callback => callback(null);
+        return req;
+    }
+
+    it("redirects to login when the browser session ID is missing", async function () {
+        const { route, captured } = createHarness();
+        const req = addSessionSave(createBrowserRequest());
+        delete req.sessionID;
+
+        const res = createResponse();
+        await withLoginSession(() => route.authorize(req, res));
+
+        assert.equal(res.redirectCode, 302);
+        assert.equal(res.redirectUrl, "/login");
+        assert.match(req.session.returnTo, /^\/oauth\/authorize\?/);
+        assert.equal(captured.fetchClientId, null);
+    });
+
+    it("redirects to login when the browser session ID exceeds 256 characters", async function () {
+        const { route, captured } = createHarness();
+        const req = addSessionSave(createBrowserRequest({
+            sessionID: "s".repeat(257)
+        }));
+
+        const res = createResponse();
+        await withLoginSession(() => route.authorize(req, res));
+
+        assert.equal(res.redirectCode, 302);
+        assert.equal(res.redirectUrl, "/login");
+        assert.equal(captured.fetchClientId, null);
+    });
+
+    it("redirects to login when the request UID differs from the authenticated user", async function () {
+        const { route, captured } = createHarness();
+        const req = addSessionSave(createBrowserRequest());
+        req.uid = 43;
+
+        const res = createResponse();
+        await withLoginSession(() => route.authorize(req, res));
+
+        assert.equal(res.redirectCode, 302);
+        assert.equal(res.redirectUrl, "/login");
+        assert.equal(captured.fetchClientId, null);
+    });
+
+    it("accepts state at the maximum length of 1024 characters", async function () {
+        const { route, captured } = createHarness();
+        const req = createBrowserRequest();
+        const state = "x".repeat(1024);
+        setState(req, state);
+
+        const res = createResponse();
+        await route.authorize(req, res);
+
+        assert.equal(res.redirectCode, 302);
+        const destination = new URL(res.redirectUrl);
+        assert.equal(destination.searchParams.get("code"), "generated-authorization-code");
+        assert.equal(destination.searchParams.get("state"), state);
+        assert.equal(captured.codeCreateAttempts, 1);
+    });
+
+    it("rejects state longer than 1024 characters without reflecting it", async function () {
+        const { route, captured } = createHarness();
+        const req = createBrowserRequest();
+        setState(req, "x".repeat(1025));
+
+        const res = createResponse();
+        await route.authorize(req, res);
+
+        const destination = new URL(res.redirectUrl);
+        assert.equal(destination.searchParams.get("error"), "invalid_request");
+        assert.equal(destination.searchParams.has("state"), false);
+        assert.equal(captured.codeCreateAttempts, 0);
+        assert.equal(captured.consentCreateAttempts, 0);
+    });
+
+    it("rejects state containing control characters without reflecting it", async function () {
+        const { route, captured } = createHarness();
+        const req = createBrowserRequest();
+        setState(req, "valid-prefix\ninvalid-suffix");
+
+        const res = createResponse();
+        await route.authorize(req, res);
+
+        const destination = new URL(res.redirectUrl);
+        assert.equal(destination.searchParams.get("error"), "invalid_request");
+        assert.equal(destination.searchParams.has("state"), false);
+        assert.equal(captured.codeCreateAttempts, 0);
+        assert.equal(captured.consentCreateAttempts, 0);
+    });
 });

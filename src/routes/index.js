@@ -1,6 +1,7 @@
 "use strict";
 
 const API = require("./api");
+const AIAPI = require("./ai-api");
 const OAuthRoutes = require("./oauth");
 const OAuthClients = require("./oauth-clients");
 
@@ -18,6 +19,20 @@ exports.init = function (router, middleware) {
     if (typeof helpers.setupAdminPageRoute !== "function") {
         throw new Error("[Integration] setupAdminPageRoute unavailable");
     }
+
+    const aiApi = "/api/v3/integration/ai/v1";
+
+    router.get(
+        `${aiApi}/models`,
+        AIAPI.auth,
+        AIAPI.models
+    );
+
+    router.post(
+        `${aiApi}/chat/completions`,
+        AIAPI.auth,
+        AIAPI.chatCompletions
+    );
 
     router.get(
         "/.well-known/oauth-authorization-server",

@@ -213,10 +213,6 @@ exports.apiSearch = async function (req, res) {
         const results = await Search.searchText(query, req.uid);
         return res.json({ results });
     } catch (error) {
-        if (error.code === "AI_DISABLED") {
-            return res.status(503).json({ error: error.message });
-        }
-
         console.error("[NodeBB Integration] Search failed:", error);
         return res.status(500).json({ error: "Search failed" });
     }
@@ -361,10 +357,6 @@ exports.internalSearch = async function (req, res) {
 
         return res.json({ results });
     } catch (error) {
-        if (error.code === "AI_DISABLED") {
-            return res.status(503).json({ error: error.message });
-        }
-
         console.error("[Integration] MCP search failed:", error);
         return res.status(500).json({ error: "Search failed" });
     }

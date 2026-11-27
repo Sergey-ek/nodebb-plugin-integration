@@ -80,6 +80,26 @@ async function getPosts(pids = [], uid) {
     return result.posts || result;
 }
 
+async function getAllPostIds() {
+    const posts = NodeBB.get("posts");
+
+    if (typeof posts.getPidsFromSet !== "function") {
+        throw new Error("NodeBB posts.getPidsFromSet is unavailable");
+    }
+
+    const pids = await posts.getPidsFromSet("posts:pid", 0, -1);
+
+    if (!Array.isArray(pids)) {
+        throw new Error("NodeBB returned an invalid post ID list");
+    }
+
+    return [...new Set(
+        pids.map(Number).filter(
+            pid => Number.isSafeInteger(pid) && pid > 0
+        )
+    )];
+}
+
 async function editPost(pid, uid, content) {
     pid = validatePid(pid);
     uid = validateUid(uid);
@@ -139,6 +159,7 @@ module.exports = {
     deletePost,
     restorePost,
     getUserPostIds,
+    getAllPostIds,
     META_FIELDS,
     CONTENT_FIELDS
 };

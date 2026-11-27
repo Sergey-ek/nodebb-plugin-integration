@@ -523,6 +523,24 @@ exports.authorize = async function (req, res) {
         return redirectOAuthError(res, redirectUri, null, "invalid_request");
     }
 
+    const scopeParam = getSingleParam(params, "scope", false);
+
+    if (!scopeParam.valid) {
+        return redirectOAuthError(res, redirectUri, state, "invalid_request");
+    }
+
+    if (scopeParam.value !== undefined) {
+        const requestedScopes = scopeParam.value.trim().split(/\s+/);
+
+        if (
+            !scopeParam.value.trim() ||
+            requestedScopes.length !== SCOPES.length ||
+            !SCOPES.every(scope => requestedScopes.includes(scope))
+        ) {
+            return redirectOAuthError(res, redirectUri, state, "invalid_scope");
+        }
+    }
+
     const responseType = getSingleParam(params, "response_type");
     const codeChallenge = getSingleParam(params, "code_challenge");
     const challengeMethod = getSingleParam(params, "code_challenge_method");

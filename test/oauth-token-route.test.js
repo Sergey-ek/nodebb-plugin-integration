@@ -654,4 +654,182 @@ describe("OAuth token endpoint", function () {
         assert.equal(res.body.error, "invalid_client");
         assert.equal(captured.consumedCodes.length, 0);
     });
+
+    it("rejects missing required token parameters", async function () {
+        for (const body of [
+            {
+                client_id: CLIENT_ID,
+                code: CODE,
+                redirect_uri: REDIRECT_URI,
+                code_verifier: VERIFIER
+            },
+            {
+                grant_type: "authorization_code",
+                code: CODE,
+                redirect_uri: REDIRECT_URI,
+                code_verifier: VERIFIER
+            }
+        ]) {
+            const { route, captured } = createHarness();
+            const res = createResponse();
+
+            await route.token(createRequest(body), res);
+
+            assert.equal(res.statusCode, 400);
+            assert.equal(res.body.error, "invalid_request");
+            assert.equal(captured.consumedCodes.length, 0);
+        }
+    });
+
+    it("rejects array-valued duplicate form parameters", async function () {
+        const { route, captured } = createHarness();
+        const req = authorizationCodeRequest({
+            client_id: [CLIENT_ID, CLIENT_ID]
+        });
+        const res = createResponse();
+
+        await route.token(req, res);
+
+        assert.equal(res.statusCode, 400);
+        assert.equal(res.body.error, "invalid_request");
+        assert.equal(captured.clientFetches.length, 0);
+        assert.equal(captured.consumedCodes.length, 0);
+    });
+
+    it("rejects unsupported grant types", async function () {
+        const { route, captured } = createHarness();
+        const res = createResponse();
+
+        await route.token(
+            createRequest({
+                grant_type: "client_credentials",
+                client_id: CLIENT_ID
+            }),
+            res
+        );
+
+        assert.equal(res.statusCode, 400);
+        assert.equal(res.body.error, "unsupported_grant_type");
+        assert.equal(captured.clientFetches.length, 0);
+        assert.equal(captured.consumedCodes.length, 0);
+    });
+
+    it("rejects an invalid client ID before fetching metadata", async function () {
+        const { route, captured } = createHarness();
+        const res = createResponse();
+
+        await route.token(
+            authorizationCodeRequest({
+                client_id: "not-a-valid-client"
+            }),
+            res
+        );
+
+        assert.equal(res.statusCode, 400);
+        assert.equal(res.body.error, "invalid_client");
+        assert.equal(captured.clientFetches.length, 0);
+        assert.equal(captured.consumedCodes.length, 0);
+    });
+
+    it("rejects token exchange when client metadata is unavailable", async function () {
+        const { route, captured } = createHarness({
+            fetchError: true
+        });
+        const res = createResponse();
+
+        await route.token(authorizationCodeRequest(), res);
+
+        assert.equal(res.statusCode, 400);
+        assert.equal(res.body.error, "invalid_client");
+        assert.deepStrictEqual(captured.clientFetches, [CLIENT_ID]);
+        assert.equal(captured.consumedCodes.length, 0);
+    });
+
+    it("fails after three unsuccessful refresh-family creation attempts", async function () {
+        const { route, captured } = createHarness({
+            familyCreationFails: true
+        });
+        const res = createResponse();
+
+        await route.token(authorizationCodeRequest(), res);
+
+        assert.equal(res.statusCode, 500);
+        assert.equal(res.body.error, "server_error");
+        assert.equal(captured.consumedCodes.length, 1);
+        assert.equal(captured.createdFamilies.length, 3);
+        assert.equal(captured.createdAccessTokens.length, 0);
+        assert.equal(captured.revokedFamilies.length, 0);
+        assert.equal(res.headers["Cache-Control"], "no-store");
+        assert.equal(res.headers.Pragma, "no-cache");
+    });
+
+    it("returns successful revocation for an unknown token", async function () {
+        const { route, captured } = createHarness();
+        const res = createResponse();
+
+        await route.revoke(
+            revokeRequest("unknown-token"),
+            res
+        );
+
+        assert.equal(res.statusCode, 200);
+        assert.deepStrictEqual(res.body, {});
+        assert.equal(captured.revokedFamilies.length, 0);
+        assert.equal(captured.revokedAccessTokens.length, 0);
+        assert.equal(res.headers["Cache-Control"], "no-store");
+        assert.equal(res.headers.Pragma, "no-cache");
+    });
+
+    it("does not revoke a refresh family belonging to another client", async function () {
+        const family = createFamily();
+        family.clientId = "https://other.example.com/metadata.json";
+
+        const { route, captured } = createHarness({ family });
+        const res = createResponse();
+
+        await route.revoke(revokeRequest(REFRESH_TOKEN), res);
+
+        assert.equal(res.statusCode, 200);
+        assert.deepStrictEqual(res.body, {});
+        assert.equal(captured.revokedFamilies.length, 0);
+        assert.equal(family.revoked, false);
+    });
+
+    it("does not revoke an already revoked refresh family again", async function () {
+        const family = createFamily();
+        family.revoked = true;
+
+        const { route, captured } = createHarness({ family });
+        const res = createResponse();
+
+        await route.revoke(revokeRequest(REFRESH_TOKEN), res);
+
+        assert.equal(res.statusCode, 200);
+        assert.deepStrictEqual(res.body, {});
+        assert.deepStrictEqual(captured.revokedFamilies, [FAMILY_ID]);
+        assert.equal(family.revoked, true);
+    });
+
+    it("does not revoke an access token belonging to another client", async function () {
+        const accessToken = "A".repeat(43);
+        const accessRecord = {
+            uid: 42,
+            clientId: "https://other.example.com/metadata.json",
+            familyId: FAMILY_ID
+        };
+
+        const { route, captured } = createHarness({
+            accessToken,
+            accessRecord
+        });
+        const res = createResponse();
+
+        await route.revoke(revokeRequest(accessToken), res);
+
+        assert.equal(res.statusCode, 200);
+        assert.deepStrictEqual(res.body, {});
+        assert.equal(captured.revokedFamilies.length, 0);
+        assert.equal(captured.revokedAccessTokens.length, 0);
+    });
+
 });

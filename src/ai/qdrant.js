@@ -9,14 +9,6 @@ let clientUrl = null;
 async function getClient() {
     const settings = await Config.get();
 
-    if (settings.aiProvider !== "openai") {
-        const error = new Error(
-            "Qdrant is disabled because AI provider is set to fake"
-        );
-        error.code = "AI_DISABLED";
-        throw error;
-    }
-
     if (!settings.qdrantUrl) {
         throw new Error("Qdrant URL is not configured");
     }
@@ -47,7 +39,7 @@ async function ensureCollection() {
     if (!(await collectionExists(qdrant, settings.collection))) {
         await qdrant.createCollection(settings.collection, {
             vectors: {
-                size: settings.embeddingSize,
+                size: settings.embeddingDimensions,
                 distance: "Cosine"
             }
         });
@@ -61,7 +53,7 @@ async function ensureCollection() {
     if (
         !vectors ||
         typeof vectors.size !== "number" ||
-        vectors.size !== settings.embeddingSize ||
+        vectors.size !== settings.embeddingDimensions ||
         vectors.distance !== "Cosine"
     ) {
         throw new Error(
@@ -91,7 +83,7 @@ async function search(vector, limit = 20) {
 
     const settings = await Config.get();
 
-    if (vector.length !== settings.embeddingSize) {
+    if (vector.length !== settings.embeddingDimensions) {
         throw new Error("Search vector dimension mismatch");
     }
 
@@ -151,11 +143,44 @@ async function deleteByFilter(filter) {
     });
 }
 
+async function scrollPosts(offset, limit = 256) {
+    const settings = await Config.get();
+    const qdrant = await getClient();
+
+    if (!(await collectionExists(qdrant, settings.collection))) {
+        return {
+            points: [],
+            next_page_offset: null
+        };
+    }
+
+    const result = await qdrant.scroll(settings.collection, {
+        filter: {
+            must: [
+                {
+                    key: "type",
+                    match: { value: "post" }
+                }
+            ]
+        },
+        limit,
+        offset,
+        with_payload: true,
+        with_vector: false
+    });
+
+    return {
+        points: Array.isArray(result.points) ? result.points : [],
+        next_page_offset: result.next_page_offset ?? null
+    };
+}
+
 module.exports = {
     getClient,
     ensureCollection,
     upsert,
     search,
     deletePoints,
-    deleteByFilter
+    deleteByFilter,
+    scrollPosts
 };
