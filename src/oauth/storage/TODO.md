@@ -7,6 +7,9 @@
 - Atomic operations implemented with Lua scripts.
 - Serves as the behavioral reference for other adapters.
 
+- Live integration tests against Redis have been conducted and verified.
+- Do not repeat Redis integration testing unless the adapter changes.
+
 ## MongoDB
 
 - Adapter implemented in `mongo.js`.

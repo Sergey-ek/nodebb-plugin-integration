@@ -2,6 +2,7 @@
 
 const http = require("node:http");
 const crypto = require("node:crypto");
+const PACKAGE_VERSION = require("../../package.json").version;
 
 const { Server } = require("@modelcontextprotocol/sdk/server/index.js");
 const {
@@ -332,7 +333,7 @@ async function start(rawConfig) {
                 requestMcpServer = new Server(
                     {
                         name: "nodebb-integration-mcp",
-                        version: "0.6.2"
+                        version: PACKAGE_VERSION
                     },
                     {
                         capabilities: {
@@ -497,6 +498,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+    version: PACKAGE_VERSION,
     start,
     stop,
     createApiClient,

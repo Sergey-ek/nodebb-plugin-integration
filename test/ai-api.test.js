@@ -688,6 +688,62 @@ describe("AI API chat completions", () => {
         assert.equal(res.writableEnded, false);
     });
 
+    it("sends an SSE error frame when the provider fails after partial output", async () => {
+        let received;
+
+        const API = createApi({
+            LLM: {
+                async stream(params) {
+                    received = params;
+
+                    await params.onChunk({
+                        id: "stream-partial-error",
+                        choices: [{
+                            index: 0,
+                            delta: { content: "Partial response" }
+                        }]
+                    });
+
+                    throw new Error("Provider internal error");
+                }
+            }
+        });
+
+        const res = createResponse();
+
+        await API.chatCompletions(
+            createRequest({
+                messages: [{ role: "user", content: "Hello" }],
+                stream: true
+            }),
+            res
+        );
+
+        assert.ok(received);
+        assert.equal(res.statusCode, 200);
+        assert.equal(received.signal.aborted, false);
+        assert.equal(res.chunks.length, 2);
+        assert.match(res.chunks[0], /Partial response/);
+
+        const errorFrame = res.chunks[1];
+        assert.match(errorFrame, /^data: /);
+
+        const payload = JSON.parse(errorFrame.slice(6).trim());
+
+        assert.deepEqual(payload, {
+            error: {
+                message: "LLM streaming request failed",
+                type: "server_error"
+            }
+        });
+
+        assert.equal(res.writableEnded, true);
+        assert.equal(
+            res.chunks.includes("data: [DONE]\n\n"),
+            false
+        );
+    });
+
     it("does not retry when writing the SSE error frame throws", async () => {
         let received;
 

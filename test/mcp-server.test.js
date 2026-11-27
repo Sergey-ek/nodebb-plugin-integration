@@ -9,6 +9,12 @@ const path = require("node:path");
 
 const MCPServer = require("../src/mcp/server");
 
+describe("MCP server metadata", () => {
+    it("reports the package version", () => {
+        assert.equal(MCPServer.version, require("../package.json").version);
+    });
+});
+
 async function withOAuthHttpServer(authorization, fetchImpl, requestOptions = {}) {
     const probe = net.createServer();
 
