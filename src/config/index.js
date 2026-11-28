@@ -110,7 +110,7 @@ async function get() {
     }
 
     if (shouldSave) {
-        await meta.settings.set(SETTINGS_KEY, settings);
+        await meta.settings.set(SETTINGS_KEY, { ...settings });
     }
 
     return settings;

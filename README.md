@@ -62,7 +62,7 @@ The plugin connects NodeBB to AI services, provides permission-aware semantic se
 
 - Node.js >= 22.
 - npm >= 10.
-- NodeBB 4.x.
+- NodeBB >= 4.16.8.
 - A running NodeBB instance.
 
 Additional services are required for the corresponding features:
@@ -579,7 +579,7 @@ The tests cover API authentication, API handlers, argument validation, MCP tool 
 
 ## Compatibility
 
-Designed for NodeBB 4.x.
+Minimum tested NodeBB version: 4.16.8. Earlier versions have not been verified.
 
 The plugin requires Node.js >= 22. Native NodeBB response fields and hooks may vary between NodeBB versions.
 
