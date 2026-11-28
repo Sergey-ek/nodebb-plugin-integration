@@ -1,6 +1,6 @@
 # MCP API Reference
 
-Version: 0.6.2
+Version: 0.7.1
 
 ## 1. Overview
 
@@ -44,7 +44,7 @@ The plugin provides 15 MCP tools for forum information, reading, searching and c
 
 All operations are subject to NodeBB permissions for the acting user.
 
-The `search_knowledge` tool additionally requires the OpenAI provider and a configured Qdrant instance.
+The `search_knowledge` tool requires a configured Embeddings provider and a working Qdrant collection.
 
 ## 2. Configuration
 
@@ -101,7 +101,9 @@ The Service user UID must identify a valid NodeBB user when Legacy Bearer mode i
 
 ### 3.1. OAuth 2.0
 
-OAuth 2.0 is the default authentication mode.
+OAuth 2.0 is the default authentication mode for new installations.
+
+When upgrading an existing installation without an explicit `authMode` setting, the plugin preserves Legacy Bearer mode if a valid legacy MCP Bearer token is configured. Otherwise, it selects OAuth 2.0. This avoids unexpectedly breaking existing Bearer-token integrations.
 
 The plugin implements the OAuth 2.0 Authorization Code flow with PKCE using the `S256` code challenge method.
 
@@ -123,6 +125,15 @@ The metadata advertises these endpoints:
 | Token | `/oauth/token` |
 | Token revocation | `/oauth/revoke` |
 | Authorization server metadata | `/.well-known/oauth-authorization-server` |
+| Protected resource metadata | `/.well-known/oauth-protected-resource/mcp` |
+
+The MCP endpoint also publishes Protected Resource Metadata at:
+
+```text
+https://forum.example.com/.well-known/oauth-protected-resource/mcp
+```
+
+When authentication is required, the MCP endpoint returns an HTTP 401 response with a `WWW-Authenticate` header pointing to this metadata document through the `resource_metadata` parameter. MCP clients can use it to discover the authorization server.
 
 The supported scope is:
 
@@ -186,7 +197,7 @@ Each authorized client is associated with the NodeBB user who granted access. MC
 
 #### Token lifetime and refresh
 
-OAuth tokens are opaque values. Token hashes are stored in Redis rather than the original token values.
+OAuth tokens are opaque values. Token hashes are stored instead of the original token values. OAuth state and token data are persisted using the configured NodeBB database adapter (Redis, MongoDB or PostgreSQL).
 
 | Token | Lifetime |
 |---|---|
@@ -424,7 +435,7 @@ Only the fields listed above are returned.
 
 Performs semantic search against the indexed forum knowledge base.
 
-Requires the OpenAI provider and a working Qdrant collection.
+Requires a configured Embeddings provider and a working Qdrant collection.
 
 Arguments:
 
@@ -889,9 +900,9 @@ Bulk deletion is different from single-item operations: individual failures are 
 
 ## 9. Compatibility
 
-The plugin targets NodeBB 4.x and requires Node.js >= 22.
+The plugin requires NodeBB >= 4.16.8 and Node.js >= 22.
 
-The 0.6.2 implementation was checked against NodeBB 4.16.8.
+The 0.7.1 implementation is compatible with the supported NodeBB 4.16.8+ release line.
 
 Native NodeBB response fields may vary between NodeBB versions. The plugin uses native NodeBB methods for creation, editing, deletion, restoration and listing.
 
