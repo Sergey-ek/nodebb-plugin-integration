@@ -6,7 +6,7 @@ NodeBB 的 AI 与 MCP 集成层。
 
 **其他语言：** [English](README.md) · [Русский](README.ru.md)
 
-- **版本：** 0.7.0
+- **版本：** 0.7.1
 - **许可证：** MIT
 - **NodeBB：** 4.x
 - **Node.js：** >= 22
@@ -23,6 +23,9 @@ NodeBB 的 AI 与 MCP 集成层。
 - 支持获取 LLM 模型列表。
 - 在生成 Embeddings 前将 HTML 内容规范化为纯文本。
 - 可配置 Embeddings 向量维度。
+- 支持 OpenAI、Ollama、LM Studio、LocalAI 和 vLLM 等兼容 OpenAI API 的服务适配器。
+- 验证返回的 Embeddings，包括向量维度和所有向量值是否为有限数值。
+- 支持通过临时 collection 安全迁移 Qdrant 向量维度，并在索引成功后切换。
 - 集成 Qdrant 向量数据库。
 - 自动索引新建和更新的论坛帖子。
 - 删除已删除或不再可用内容对应的向量。
@@ -117,6 +120,14 @@ npm install nodebb-plugin-integration
 
 MCP 和 OAuth 配置与新的 AI 配置相互独立。其设置和身份验证流程不依赖 LLM 和 Embeddings 服务提供商。
 
+### 0.7.1 版本
+
+0.7.1 版本新增了专门的迁移流程，用于更改现有 Qdrant collection 的 Embeddings 向量维度，同时改进了对兼容 OpenAI API 的 LLM 和 Embeddings 服务的支持。
+
+从 0.7.0 升级时，如果当前 Embeddings 配置与 Qdrant collection 已经兼容，则无需仅因升级而执行维度迁移。普通的完整重新索引仍然是独立操作。
+
+如果需要更改 Embeddings 向量维度，请使用专门的维度迁移操作。不要手动修改现有 collection 的维度，也不要尝试通过普通完整重新索引完成维度迁移。新向量将使用当前配置的 Embeddings 服务提供商和模型重新生成。
+
 ## 配置
 
 通过 NodeBB ACP 管理插件配置：
@@ -182,6 +193,25 @@ Embeddings 与 LLM 独立配置。
 启用 **Send Dimensions** 后，配置的维度将作为 `dimensions` 参数发送给服务提供商。只有在所选服务提供商不支持此参数、且默认返回的向量维度已经符合配置时，才应禁用此选项。
 
 Embeddings API 密钥独立于 LLM API 密钥，不会通过插件公开配置接口暴露。
+
+### Embeddings 向量维度迁移
+
+0.7.1 版本在 ACP 中提供了专门的工作流程，用于更改现有 Qdrant collection 的向量维度。
+
+迁移过程包括：
+
+1. 如果现有 Qdrant collection 可访问，则读取其实际向量维度。
+2. 使用新配置的维度和 Cosine 距离创建临时目标 collection。
+3. 重新生成论坛帖子 Embeddings，并将其索引到目标 collection。
+4. 跟踪迁移期间发生的帖子更新和删除，并将这些变化同步到目标 collection。
+5. 只有在索引和同步全部成功后，才将活动配置切换到目标 collection。
+6. 切换后删除旧 collection。如果清理失败，新 collection 仍保持活动状态，旧 collection 可能需要手动删除。
+
+如果迁移在切换之前失败，现有 collection 将继续保持活动状态。这不是对旧向量进行数学转换；插件会使用当前配置的 Embeddings 服务提供商和模型重新生成向量。
+
+普通的**完整重新索引**与 **Embeddings 维度迁移**是不同的操作。完整重新索引会重建当前索引，但不会更改现有 collection 的维度。需要更改向量大小时，请使用维度迁移。
+
+ACP 还会显示检测到的 collection 维度和迁移状态。如果 Qdrant 不可用，则可能显示已保存的维度设置并附带警告，因为此时无法验证 collection 的实际配置。
 
 ### AI API
 

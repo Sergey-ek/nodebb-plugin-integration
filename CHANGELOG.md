@@ -5,6 +5,36 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to Semantic Versioning.
 
+## [0.7.1] - 2026-11-28
+
+### Added
+- Added a shared OpenAI-compatible provider helper for LLM and Embeddings adapters.
+- Added support for OpenAI-compatible services including OpenAI, Ollama, LM Studio, LocalAI and vLLM.
+- Added provider model listing and Embeddings connectivity testing with response validation.
+- Added validation of embedding vectors, including non-empty vectors, exact configured dimensions and finite numeric values.
+- Added a dedicated Qdrant embedding-dimension migration workflow using a temporary target collection.
+- Added migration synchronization for post updates and deletions occurring while the target collection is being indexed.
+- Added ACP display of detected Qdrant collection dimensions and migration status.
+
+### Changed
+- Embeddings requests now send the `dimensions` parameter only when **Send Dimensions** is enabled.
+- The actual vector dimensions reported by an existing Qdrant collection are used as the source of truth when preparing a dimension migration.
+- The active collection configuration is changed only after the target collection has been indexed and synchronized successfully.
+- The previous collection is removed only after the migration switch; a cleanup failure does not roll back the successfully activated target collection.
+- Kept regular full reindexing separate from embedding-dimension migration.
+- Restricted ordinary configuration updates from directly changing the active collection or embedding dimensions; the migration workflow commits these settings after successful completion.
+
+### Testing
+- Added tests for OpenAI-compatible provider handling and embedding response validation.
+- Added tests for Qdrant embedding-dimension migration, including synchronization of changes during migration and failure handling.
+- Verified the complete test suite: 526 passing.
+
+### Upgrade notes
+- No dimension migration is required when upgrading from 0.7.0 if the current Embeddings configuration and Qdrant collection are already compatible.
+- Use the dedicated migration workflow when changing the embedding vector dimensions. A regular full reindex does not resize an existing Qdrant collection.
+- Migration regenerates vectors using the currently configured Embeddings provider and model; it does not convert old vectors mathematically.
+- If migration fails before the collection switch, the existing collection remains active. If old-collection cleanup fails after a successful switch, the new collection remains active and the old collection may require manual cleanup.
+
 ## [0.7.0] - 2026-11-28
 
 ### Added

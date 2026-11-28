@@ -6,7 +6,7 @@ The plugin connects NodeBB to AI services, provides permission-aware semantic se
 
 **Translations:** [Русский](README.ru.md) · [简体中文](README.zh-CN.md)
 
-- **Version:** 0.7.0
+- **Version:** 0.7.1
 - **License:** MIT
 - **NodeBB:** 4.x
 - **Node.js:** >= 22
@@ -23,6 +23,9 @@ The plugin connects NodeBB to AI services, provides permission-aware semantic se
 - LLM model listing.
 - HTML-to-text normalization before embedding generation.
 - Configurable embedding dimensions.
+- OpenAI-compatible provider adapters for OpenAI, Ollama, LM Studio, LocalAI and vLLM.
+- Embedding response validation, including vector dimension and finite-value checks.
+- Dedicated Qdrant embedding-dimension migration with a temporary collection and safe cutover.
 - Qdrant vector database integration.
 - Automatic indexing of new and updated forum posts.
 - Removal of vectors for deleted or otherwise unavailable content.
@@ -117,6 +120,14 @@ The plugin does not automatically migrate old vectors or guarantee that an exist
 
 MCP and OAuth configuration are separate from the new AI configuration. Their settings and authentication flows remain independent of the LLM and Embeddings providers.
 
+### Version 0.7.1
+
+Version 0.7.1 adds a dedicated migration workflow for changing the embedding vector dimensions of an existing Qdrant index. It also improves support for OpenAI-compatible LLM and Embeddings services.
+
+If you are upgrading from 0.7.0 and your current Embeddings configuration and Qdrant collection are already compatible, you do not need to run a dimension migration solely because of this upgrade. A regular full reindex remains a separate operation.
+
+When changing the embedding dimensions, use the dedicated dimension migration action instead of changing the collection dimensions manually or attempting to use a regular full reindex. The migration regenerates vectors with the currently configured Embeddings provider and model.
+
 ## Configuration
 
 The plugin configuration is managed through the NodeBB ACP:
@@ -182,6 +193,25 @@ The plugin validates every returned embedding:
 If **Send Dimensions** is enabled, the configured dimensions are sent to the provider as the `dimensions` parameter. Disable this option only when the selected provider does not support that parameter and returns vectors of the configured size by default.
 
 The Embeddings API key is independent of the LLM API key. It is not exposed through the public plugin configuration.
+
+### Embedding dimension migration
+
+Version 0.7.1 provides a dedicated ACP workflow for changing the vector dimensions of an existing Qdrant collection.
+
+The migration:
+
+1. Reads the actual vector dimensions of the existing Qdrant collection when it is available.
+2. Creates a temporary target collection using the new configured dimensions and Cosine distance.
+3. Re-embeds and indexes the forum posts into the target collection.
+4. Tracks post changes and deletions that occur during migration and synchronizes them with the target collection.
+5. Switches the active configuration to the target collection only after indexing and synchronization complete successfully.
+6. Removes the old collection after the switch. If cleanup fails, the new collection remains active and the old collection may need to be removed manually.
+
+If migration fails before the switch, the existing collection remains active. The migration is not a mathematical conversion of old vectors: it generates new embeddings using the currently configured Embeddings provider and model.
+
+A regular **full reindex** and an **embedding dimension migration** are different operations. A full reindex rebuilds the current index; it does not change the dimensions of an existing collection. Use dimension migration when the target vector size must change.
+
+The ACP also displays the detected collection dimensions and migration status. If Qdrant is unavailable, the saved dimension setting may be shown with a warning because the actual collection configuration cannot be verified.
 
 ### AI API
 
