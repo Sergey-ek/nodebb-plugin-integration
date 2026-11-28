@@ -201,13 +201,82 @@ define(
                 );
             });
 
-            $("#listLlmModels").on("click", function () {
-                const button = $(this);
-                const status = $("#llm-model-status");
+            function readConnection(prefix) {
+                const apiKey = form.find(`[name="${prefix}ApiKey"]`).val() || "";
+                const options = {
+                    baseURL: form.find(`[name="${prefix}BaseUrl"]`).val(),
+                    timeout: Number(form.find(`[name="${prefix}Timeout"]`).val())
+                };
+
+                // An empty password field means: use the saved key.
+                if (apiKey.trim()) {
+                    options.apiKey = apiKey;
+                }
+
+                return options;
+            }
+
+            async function copySecret(field) {
+                const value = field.val();
+
+                if (!value) {
+                    Alerts.error(await tx("admin-key-empty-copy"));
+                    return;
+                }
+
+                try {
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        await navigator.clipboard.writeText(value);
+                    } else {
+                        const temporary = $("<textarea>")
+                            .val(value)
+                            .css({
+                                position: "fixed",
+                                opacity: 0,
+                                left: "-9999px",
+                                top: "0"
+                            })
+                            .appendTo("body");
+
+                        temporary.trigger("focus").trigger("select");
+                        const copied = document.execCommand("copy");
+                        temporary.remove();
+
+                        if (!copied) {
+                            throw new Error("Clipboard copy failed");
+                        }
+                    }
+
+                    showStatus(await tx("admin-key-copied"), true);
+                } catch (error) {
+                    Alerts.error(await tx("admin-copy-error"));
+                }
+            }
+
+            for (const prefix of ["llm", "embedding"]) {
+                const field = form.find(`[name="${prefix}ApiKey"]`);
+                const toggle = $(`#toggle${prefix === "llm" ? "Llm" : "Embedding"}ApiKey`);
+                const copy = $(`#copy${prefix === "llm" ? "Llm" : "Embedding"}ApiKey`);
+
+                toggle.on("click", async function () {
+                    const reveal = field.attr("type") === "password";
+                    field.attr("type", reveal ? "text" : "password");
+                    toggle.text(await tx(reveal ? "admin-key-hide" : "admin-key-show"));
+                });
+
+                copy.on("click", function () {
+                    copySecret(field);
+                });
+            }
+
+            async function loadModels(config) {
+                const button = $(config.button);
+                const status = $(config.status);
+
                 button.prop("disabled", true);
                 status.text("");
 
-                socket.emit("plugins.integration.listLlmModels", {},
+                socket.emit(config.event, readConnection(config.prefix),
                     async function (error, result) {
                         button.prop("disabled", false);
 
@@ -224,14 +293,15 @@ define(
 
                         const select = $("<select>", {
                             class: "form-select mt-2",
-                            id: "llm-model-options"
+                            id: config.selectId
                         });
+
                         select.append($("<option>", {
                             value: "",
                             text: await tx("admin-model-select")
                         }));
 
-                        models.forEach((model) => {
+                        models.forEach(model => {
                             if (model && typeof model.id === "string") {
                                 select.append($("<option>", {
                                     value: model.id,
@@ -241,29 +311,104 @@ define(
                         });
 
                         status.empty().append(select);
+
                         select.on("change", function () {
                             if (this.value) {
-                                form.find('[name="llmModel"]').val(this.value);
+                                form.find(`[name="${config.modelField}"]`).val(this.value);
                             }
                         });
+                    }
+                );
+            }
+
+            $("#listLlmModels").on("click", function () {
+                loadModels({
+                    button: this,
+                    status: "#llm-model-status",
+                    event: "plugins.integration.listLlmModels",
+                    prefix: "llm",
+                    modelField: "llmModel",
+                    selectId: "llm-model-options"
+                });
+            });
+
+            $("#listEmbeddingModels").on("click", function () {
+                loadModels({
+                    button: this,
+                    status: "#embedding-model-status",
+                    event: "plugins.integration.listEmbeddingModels",
+                    prefix: "embedding",
+                    modelField: "embeddingModel",
+                    selectId: "embedding-model-options"
+                });
+            });
+
+            $("#testEmbeddingModel").on("click", function () {
+                const button = $(this);
+                const status = $("#embedding-model-status");
+                const options = readConnection("embedding");
+
+                options.model = form.find('[name="embeddingModel"]').val();
+                options.dimensions = Number(
+                    form.find('[name="embeddingDimensions"]').val()
+                );
+                options.sendDimensions = form
+                    .find('[name="embeddingSendDimensions"]')
+                    .is(":checked");
+
+                button.prop("disabled", true);
+                status.text("");
+
+                socket.emit("plugins.integration.testEmbeddingModel", options,
+                    async function (error, result) {
+                        button.prop("disabled", false);
+
+                        if (error) {
+                            status.text(
+                                error.message || await tx("admin-embedding-test-error")
+                            );
+                            return;
+                        }
+
+                        status.text(
+                            `${await tx("admin-embedding-test-success")}: ` +
+                            `${result.dimensions}`
+                        );
                     }
                 );
             });
             const reindexButton = $("#startFullReindex");
             const reindexStatus = $("#full-reindex-status");
+            const migrationButton = $("#startEmbeddingMigration");
+            const migrationStatus = $("#embedding-migration-status");
+            const migrationInfo = $("#embedding-migration-info");
+            const dimensionsField = form.find('[name="embeddingDimensions"]');
+
             let reindexPollTimer = null;
+            let migrationPollTimer = null;
+            let reindexRunning = false;
+            let migrationRunning = false;
+            let qdrantAvailable = false;
+
+            function updateActionButtons() {
+                reindexButton.prop("disabled", reindexRunning || migrationRunning);
+                migrationButton.prop(
+                    "disabled",
+                    !qdrantAvailable || reindexRunning || migrationRunning
+                );
+            }
 
             async function renderReindexStatus(result) {
                 if (!result) {
                     return;
                 }
 
-                const running = result.status === "running";
-                reindexButton.prop("disabled", running);
+                reindexRunning = result.status === "running";
+                updateActionButtons();
 
                 let message;
 
-                if (running) {
+                if (reindexRunning) {
                     message = await tx("admin-reindex-running");
                 } else if (result.status === "completed") {
                     message = await tx("admin-reindex-completed");
@@ -302,10 +447,7 @@ define(
                     clearTimeout(reindexPollTimer);
                 }
 
-                reindexPollTimer = setTimeout(
-                    refreshReindexStatus,
-                    1500
-                );
+                reindexPollTimer = setTimeout(refreshReindexStatus, 1500);
             }
 
             function refreshReindexStatus() {
@@ -315,7 +457,8 @@ define(
                     async function (error, result) {
                         if (error) {
                             reindexStatus.text(
-                                error.message || await tx("admin-reindex-status-error")
+                                error.message ||
+                                await tx("admin-reindex-status-error")
                             );
                             return;
                         }
@@ -330,6 +473,10 @@ define(
             }
 
             reindexButton.on("click", async function () {
+                if (migrationRunning) {
+                    return;
+                }
+
                 if (!window.confirm(await tx("admin-reindex-confirm"))) {
                     return;
                 }
@@ -342,9 +489,11 @@ define(
                     {},
                     async function (error, result) {
                         if (error) {
-                            reindexButton.prop("disabled", false);
+                            reindexRunning = false;
+                            updateActionButtons();
                             reindexStatus.text(
-                                error.message || await tx("admin-reindex-start-error")
+                                error.message ||
+                                await tx("admin-reindex-start-error")
                             );
                             return;
                         }
@@ -358,6 +507,204 @@ define(
                 );
             });
 
+            async function renderMigrationInfo(result) {
+                if (!result) {
+                    return;
+                }
+
+                qdrantAvailable = result.qdrantAvailable === true;
+
+                const collection = result.collection || "—";
+                const dimension = result.dimensions || 1536;
+
+                dimensionsField.val(dimension);
+
+                let message =
+                    `${await tx("admin-migration-active")}: ` +
+                    `${collection} · ${dimension}`;
+
+                if (!result.qdrantAvailable) {
+                    message += "\n" +
+                        await tx("admin-migration-qdrant-unavailable");
+
+                    if (result.warning) {
+                        message += ` (${result.warning})`;
+                    }
+                } else if (!result.collectionExists) {
+                    message += "\n" +
+                        await tx("admin-migration-no-collection");
+                } else if (result.source === "qdrant") {
+                    message += " (Qdrant)";
+                }
+
+                migrationInfo.text(message);
+                updateActionButtons();
+            }
+
+            function refreshMigrationInfo() {
+                socket.emit(
+                    "plugins.integration.getEmbeddingMigrationInfo",
+                    {},
+                    async function (error, result) {
+                        if (error) {
+                            qdrantAvailable = false;
+                            migrationInfo.text(
+                                error.message ||
+                                await tx("admin-migration-status-error")
+                            );
+                            updateActionButtons();
+                            return;
+                        }
+
+                        await renderMigrationInfo(result);
+                    }
+                );
+            }
+
+            async function renderMigrationStatus(result) {
+                if (!result) {
+                    return;
+                }
+
+                migrationRunning = result.status === "running";
+                updateActionButtons();
+
+                let message;
+
+                if (migrationRunning) {
+                    message = await tx("admin-migration-running");
+                } else if (result.status === "completed") {
+                    message = await tx("admin-migration-completed");
+                } else if (result.status === "completed_with_cleanup_warning") {
+                    message = await tx("admin-migration-cleanup-warning");
+                } else if (
+                    result.status === "failed" ||
+                    result.status === "failed_rollback"
+                ) {
+                    message = await tx("admin-migration-failed");
+                } else {
+                    message = "";
+                }
+
+                const progress = [
+                    result.phase || "—",
+                    `${result.processed || 0}/${result.total || 0}`,
+                    `${await tx("admin-reindex-indexed")}: ${result.indexed || 0}`,
+                    `${await tx("admin-reindex-skipped")}: ${result.skipped || 0}`,
+                    `${await tx("admin-reindex-errors")}: ${result.failed || 0}`,
+                    `${await tx("admin-migration-replayed")}: ${result.replayed || 0}`
+                ].join(" · ");
+
+                migrationStatus.text(
+                    message +
+                    (result.status === "idle" ? "" : " — " + progress)
+                );
+
+                if (result.lastError) {
+                    migrationStatus.append(
+                        $("<div>", {
+                            class: "text-danger mt-1",
+                            text: result.lastError
+                        })
+                    );
+                }
+
+                if (result.cleanupWarning) {
+                    migrationStatus.append(
+                        $("<div>", {
+                            class: "text-warning mt-1",
+                            text: result.cleanupWarning
+                        })
+                    );
+                }
+
+                if (
+                    result.status === "completed" ||
+                    result.status === "completed_with_cleanup_warning" ||
+                    result.status === "failed" ||
+                    result.status === "failed_rollback"
+                ) {
+                    refreshMigrationInfo();
+                }
+            }
+
+            function scheduleMigrationPoll() {
+                if (migrationPollTimer) {
+                    clearTimeout(migrationPollTimer);
+                }
+
+                migrationPollTimer = setTimeout(refreshMigrationStatus, 1500);
+            }
+
+            function refreshMigrationStatus() {
+                socket.emit(
+                    "plugins.integration.getEmbeddingMigrationStatus",
+                    {},
+                    async function (error, result) {
+                        if (error) {
+                            migrationStatus.text(
+                                error.message ||
+                                await tx("admin-migration-status-error")
+                            );
+                            return;
+                        }
+
+                        await renderMigrationStatus(result);
+
+                        if (result && result.status === "running") {
+                            scheduleMigrationPoll();
+                        }
+                    }
+                );
+            }
+
+            migrationButton.on("click", async function () {
+                if (migrationRunning || reindexRunning || !qdrantAvailable) {
+                    return;
+                }
+
+                const dimensions = Number(dimensionsField.val());
+
+                if (!Number.isSafeInteger(dimensions) || dimensions < 1) {
+                    migrationStatus.text(
+                        await tx("admin-migration-start-error") +
+                        ": invalid dimensions"
+                    );
+                    return;
+                }
+
+                if (!window.confirm(await tx("admin-migration-confirm"))) {
+                    return;
+                }
+
+                migrationButton.prop("disabled", true);
+                migrationStatus.text(await tx("admin-migration-starting"));
+
+                socket.emit(
+                    "plugins.integration.startEmbeddingMigration",
+                    { dimensions },
+                    async function (error, result) {
+                        if (error) {
+                            migrationRunning = false;
+                            updateActionButtons();
+                            migrationStatus.text(
+                                error.message ||
+                                await tx("admin-migration-start-error")
+                            );
+                            return;
+                        }
+
+                        await renderMigrationStatus(result);
+
+                        if (result && result.status === "running") {
+                            scheduleMigrationPoll();
+                        }
+                    }
+                );
+            });
+
+            refreshMigrationInfo();
+            refreshMigrationStatus();
             refreshReindexStatus();
         };
 

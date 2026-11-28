@@ -65,7 +65,36 @@ function loadLLM(options = {}) {
     }
 
     const LLM = proxyquire("../src/ai/llm/openai-compatible", {
-        openai: FakeOpenAI,
+        "../openai-compatible": {
+            createClient: config => new FakeOpenAI({
+                ...config,
+                apiKey: config.apiKey || "not-needed",
+                maxRetries: 2
+            }),
+            listModels: async options => {
+                const client = new FakeOpenAI(options);
+                return client.models.list();
+            },
+            testEmbedding: async options => {
+                const client = new FakeOpenAI(options);
+                const response = await client.embeddings.create({
+                    model: options.model,
+                    input: "NodeBB Integration embeddings connection test",
+                    encoding_format: "float",
+                    ...(options.sendDimensions === false
+                        ? {}
+                        : { dimensions: options.dimensions })
+                });
+                const vector = response.data?.[0]?.embedding;
+                return {
+                    model: options.model,
+                    dimensions: Array.isArray(vector) ? vector.length : 0,
+                    expectedDimensions: options.dimensions,
+                    matchesExpectedDimensions:
+                        Array.isArray(vector) && vector.length === options.dimensions
+                };
+            }
+        },
         "../../config": {
             get: async () => settings
         }

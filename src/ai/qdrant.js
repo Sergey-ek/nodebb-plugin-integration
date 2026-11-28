@@ -27,19 +27,94 @@ async function getClient() {
     return client;
 }
 
+function validateCollection(collection) {
+    if (typeof collection !== "string" || !collection.trim()) {
+        throw new TypeError("Qdrant collection name is required");
+    }
+
+    return collection.trim();
+}
+
+function validateDimensions(dimensions) {
+    if (!Number.isSafeInteger(dimensions) || dimensions < 1) {
+        throw new TypeError("Qdrant dimensions must be a positive integer");
+    }
+
+    return dimensions;
+}
+
+async function resolveTarget(options = {}) {
+    if (!options || typeof options !== "object" || Array.isArray(options)) {
+        throw new TypeError("Qdrant options must be an object");
+    }
+
+    const settings = await Config.get();
+
+    return {
+        collection: validateCollection(
+            options.collection ?? settings.collection
+        ),
+        dimensions: validateDimensions(
+            options.dimensions ?? settings.embeddingDimensions
+        )
+    };
+}
+
 async function collectionExists(qdrant, collection) {
     const result = await qdrant.collectionExists(collection);
     return result.exists === true;
 }
 
-async function ensureCollection() {
-    const settings = await Config.get();
+async function getCollectionInfo(collection) {
+    const name = validateCollection(collection);
     const qdrant = await getClient();
 
-    if (!(await collectionExists(qdrant, settings.collection))) {
-        await qdrant.createCollection(settings.collection, {
+    if (!(await collectionExists(qdrant, name))) {
+        return null;
+    }
+
+    return qdrant.getCollection(name);
+}
+
+async function createCollection(collection, dimensions) {
+    const name = validateCollection(collection);
+    const size = validateDimensions(dimensions);
+    const qdrant = await getClient();
+
+    if (await collectionExists(qdrant, name)) {
+        throw new Error(`Qdrant collection already exists: ${name}`);
+    }
+
+    await qdrant.createCollection(name, {
+        vectors: {
+            size,
+            distance: "Cosine"
+        }
+    });
+
+    return true;
+}
+
+async function deleteCollection(collection) {
+    const name = validateCollection(collection);
+    const qdrant = await getClient();
+
+    if (!(await collectionExists(qdrant, name))) {
+        return false;
+    }
+
+    await qdrant.deleteCollection(name);
+    return true;
+}
+
+async function ensureCollection(options = {}) {
+    const target = await resolveTarget(options);
+    const qdrant = await getClient();
+
+    if (!(await collectionExists(qdrant, target.collection))) {
+        await qdrant.createCollection(target.collection, {
             vectors: {
-                size: settings.embeddingDimensions,
+                size: target.dimensions,
                 distance: "Cosine"
             }
         });
@@ -47,13 +122,13 @@ async function ensureCollection() {
         return;
     }
 
-    const info = await qdrant.getCollection(settings.collection);
+    const info = await qdrant.getCollection(target.collection);
     const vectors = info.config?.params?.vectors;
 
     if (
         !vectors ||
         typeof vectors.size !== "number" ||
-        vectors.size !== settings.embeddingDimensions ||
+        vectors.size !== target.dimensions ||
         vectors.distance !== "Cosine"
     ) {
         throw new Error(
@@ -62,15 +137,15 @@ async function ensureCollection() {
     }
 }
 
-async function upsert(points) {
+async function upsert(points, options = {}) {
     if (!Array.isArray(points) || !points.length) {
         return;
     }
 
-    const settings = await Config.get();
+    const target = await resolveTarget(options);
     const qdrant = await getClient();
 
-    await qdrant.upsert(settings.collection, {
+    await qdrant.upsert(target.collection, {
         wait: true,
         points
     });
@@ -103,25 +178,25 @@ async function search(vector, limit = 20) {
     return Array.isArray(result.points) ? result.points : [];
 }
 
-async function deletePoints(ids) {
+async function deletePoints(ids, options = {}) {
     if (!Array.isArray(ids) || !ids.length) {
         return;
     }
 
-    const settings = await Config.get();
+    const target = await resolveTarget(options);
     const qdrant = await getClient();
 
-    if (!(await collectionExists(qdrant, settings.collection))) {
+    if (!(await collectionExists(qdrant, target.collection))) {
         return;
     }
 
-    await qdrant.delete(settings.collection, {
+    await qdrant.delete(target.collection, {
         wait: true,
         points: ids
     });
 }
 
-async function deleteByFilter(filter) {
+async function deleteByFilter(filter, options = {}) {
     if (
         !filter ||
         typeof filter !== "object" ||
@@ -130,31 +205,31 @@ async function deleteByFilter(filter) {
         throw new TypeError("Qdrant filter is required");
     }
 
-    const settings = await Config.get();
+    const target = await resolveTarget(options);
     const qdrant = await getClient();
 
-    if (!(await collectionExists(qdrant, settings.collection))) {
+    if (!(await collectionExists(qdrant, target.collection))) {
         return;
     }
 
-    await qdrant.delete(settings.collection, {
+    await qdrant.delete(target.collection, {
         wait: true,
         filter
     });
 }
 
-async function scrollPosts(offset, limit = 256) {
-    const settings = await Config.get();
+async function scrollPosts(offset, limit = 256, options = {}) {
+    const target = await resolveTarget(options);
     const qdrant = await getClient();
 
-    if (!(await collectionExists(qdrant, settings.collection))) {
+    if (!(await collectionExists(qdrant, target.collection))) {
         return {
             points: [],
             next_page_offset: null
         };
     }
 
-    const result = await qdrant.scroll(settings.collection, {
+    const result = await qdrant.scroll(target.collection, {
         filter: {
             must: [
                 {
@@ -177,6 +252,9 @@ async function scrollPosts(offset, limit = 256) {
 
 module.exports = {
     getClient,
+    getCollectionInfo,
+    createCollection,
+    deleteCollection,
     ensureCollection,
     upsert,
     search,

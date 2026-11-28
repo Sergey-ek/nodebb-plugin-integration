@@ -208,6 +208,63 @@ describe("Configuration module", function () {
         });
     });
 
+
+    describe("embedding migration settings", function () {
+        it("does not allow normal settings updates to change collection or dimensions", async function () {
+            storedSettings = {
+                collection: "existing_collection",
+                embeddingDimensions: 768
+            };
+
+            const settings = await Config.set({
+                collection: "client_selected_collection",
+                embeddingDimensions: 3072
+            });
+
+            assert.strictEqual(settings.collection, "existing_collection");
+            assert.strictEqual(settings.embeddingDimensions, 768);
+            assert.strictEqual(storedSettings.collection, "existing_collection");
+            assert.strictEqual(storedSettings.embeddingDimensions, 768);
+        });
+
+        it("commits collection and dimensions through the migration-only method", async function () {
+            storedSettings = {
+                collection: "existing_collection",
+                embeddingDimensions: 768
+            };
+
+            const settings = await Config.commitEmbeddingMigration({
+                collection: "migrated_collection",
+                dimensions: 1024
+            });
+
+            assert.strictEqual(settings.collection, "migrated_collection");
+            assert.strictEqual(settings.embeddingDimensions, 1024);
+            assert.strictEqual(storedSettings.collection, "migrated_collection");
+            assert.strictEqual(storedSettings.embeddingDimensions, 1024);
+        });
+
+        it("rejects invalid migration collection names", async function () {
+            await assert.rejects(
+                Config.commitEmbeddingMigration({
+                    collection: "invalid collection",
+                    dimensions: 1024
+                }),
+                /Invalid Qdrant collection name/
+            );
+        });
+
+        it("rejects invalid migration dimensions", async function () {
+            await assert.rejects(
+                Config.commitEmbeddingMigration({
+                    collection: "valid_collection",
+                    dimensions: 0
+                }),
+                /Embeddings dimensions must be a positive safe integer/
+            );
+        });
+    });
+
     describe("auth mode updates", function () {
         it("allows switching between OAuth and Legacy", async function () {
             await Config.get();

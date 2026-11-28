@@ -44,7 +44,36 @@ function loadEmbeddings(options = {}) {
     }
 
     const OpenAI = proxyquire("../src/ai/embeddings/openai-compatible", {
-        openai: FakeOpenAI,
+        "../openai-compatible": {
+            createClient: config => new FakeOpenAI({
+                ...config,
+                apiKey: config.apiKey || "not-needed",
+                maxRetries: 2
+            }),
+            listModels: async options => {
+                const client = new FakeOpenAI(options);
+                return client.models.list();
+            },
+            testEmbedding: async options => {
+                const client = new FakeOpenAI(options);
+                const response = await client.embeddings.create({
+                    model: options.model,
+                    input: "NodeBB Integration embeddings connection test",
+                    encoding_format: "float",
+                    ...(options.sendDimensions === false
+                        ? {}
+                        : { dimensions: options.dimensions })
+                });
+                const vector = response.data?.[0]?.embedding;
+                return {
+                    model: options.model,
+                    dimensions: Array.isArray(vector) ? vector.length : 0,
+                    expectedDimensions: options.dimensions,
+                    matchesExpectedDimensions:
+                        Array.isArray(vector) && vector.length === options.dimensions
+                };
+            }
+        },
         "../../config": {
             get: async () => settings
         }
@@ -73,6 +102,50 @@ describe("AI Embeddings Engine", () => {
             dimensions: 3,
             encoding_format: "float"
         });
+    });
+
+    it("uses a temporary dimensions override without changing saved settings", async () => {
+        const { OpenAI, calls, settings } = loadEmbeddings({
+            embedding: [0.1, 0.2, 0.3, 0.4, 0.5]
+        });
+
+        const result = await OpenAI.createEmbedding("migration test", {
+            dimensions: 5
+        });
+
+        assert.deepEqual(result, [0.1, 0.2, 0.3, 0.4, 0.5]);
+        assert.equal(calls.requests[0].dimensions, 5);
+        assert.equal(settings.embeddingDimensions, 3);
+    });
+
+    it("validates the returned vector against temporary dimensions", async () => {
+        const { OpenAI, calls, settings } = loadEmbeddings({
+            embedding: [0.1, 0.2, 0.3]
+        });
+
+        await assert.rejects(
+            OpenAI.createEmbedding("migration test", { dimensions: 5 }),
+            /dimension mismatch: expected 5, received 3/
+        );
+
+        assert.equal(calls.requests[0].dimensions, 5);
+        assert.equal(settings.embeddingDimensions, 3);
+    });
+
+    it("supports omitting request dimensions with a temporary override", async () => {
+        const { OpenAI, calls, settings } = loadEmbeddings({
+            embedding: [0.1, 0.2, 0.3, 0.4, 0.5]
+        });
+
+        const result = await OpenAI.createEmbedding("migration test", {
+            dimensions: 5,
+            sendDimensions: false
+        });
+
+        assert.equal(result.length, 5);
+        assert.equal("dimensions" in calls.requests[0], false);
+        assert.equal(settings.embeddingDimensions, 3);
+        assert.equal(settings.embeddingSendDimensions, true);
     });
 
     it("reuses the client when connection settings are unchanged", async () => {

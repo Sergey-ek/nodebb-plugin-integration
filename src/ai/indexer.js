@@ -10,6 +10,10 @@ const Qdrant = require("./qdrant");
 
 const postOperations = new Map();
 
+let dirtyTracker = null;
+let writeBarrier = null;
+let releaseWriteBarrier = null;
+
 function createId(pid) {
     const hash = crypto
         .createHash("sha256")
@@ -30,6 +34,56 @@ function createId(pid) {
     ].join("-");
 }
 
+function normalizeOptions(options = {}) {
+    if (!options || typeof options !== "object" || Array.isArray(options)) {
+        throw new TypeError("Indexer options must be an object");
+    }
+
+    const result = {};
+
+    if (options.collection !== undefined) {
+        if (
+            typeof options.collection !== "string" ||
+            !options.collection.trim()
+        ) {
+            throw new TypeError("Invalid Qdrant collection name");
+        }
+
+        result.collection = options.collection.trim();
+    }
+
+    if (options.dimensions !== undefined) {
+        if (
+            !Number.isSafeInteger(options.dimensions) ||
+            options.dimensions < 1
+        ) {
+            throw new TypeError("Invalid embedding dimensions");
+        }
+
+        result.dimensions = options.dimensions;
+    }
+
+    if (options.track !== undefined) {
+        result.track = options.track !== false;
+    }
+
+    return result;
+}
+
+function trackPost(pid, options) {
+    if (options.track !== false && dirtyTracker) {
+        dirtyTracker(pid);
+    }
+}
+
+function setDirtyTracker(callback) {
+    if (callback !== null && typeof callback !== "function") {
+        throw new TypeError("Dirty tracker must be a function or null");
+    }
+
+    dirtyTracker = callback;
+}
+
 function enqueuePostOperation(pid, operation) {
     const previous = postOperations.get(pid) || Promise.resolve();
     const current = previous.catch(() => {}).then(operation);
@@ -43,22 +97,89 @@ function enqueuePostOperation(pid, operation) {
     });
 }
 
-async function deletePostPoint(pid) {
-    await Qdrant.deletePoints([createId(pid)]);
+function enqueueTrackedOperation(pid, options, operation) {
+    if (options.track !== false && writeBarrier) {
+        return writeBarrier.then(
+            () => enqueuePostOperation(pid, operation)
+        );
+    }
+
+    return enqueuePostOperation(pid, operation);
+}
+
+async function waitForIdle() {
+    while (postOperations.size > 0) {
+        const pending = [...postOperations.values()];
+        await Promise.all(pending.map(operation => operation.catch(() => {})));
+        await Promise.resolve();
+    }
+}
+
+function beginWriteBarrier() {
+    if (writeBarrier) {
+        throw new Error("Indexer write barrier is already active");
+    }
+
+    writeBarrier = new Promise(resolve => {
+        releaseWriteBarrier = resolve;
+    });
+}
+
+function endWriteBarrier() {
+    if (!writeBarrier) {
+        return false;
+    }
+
+    const release = releaseWriteBarrier;
+    writeBarrier = null;
+    releaseWriteBarrier = null;
+    release();
+
     return true;
 }
 
-async function removePost(pid) {
-    pid = Number(pid);
+async function deletePostPoint(pid, options = {}) {
+    const target = {};
+
+    if (options.collection !== undefined) {
+        target.collection = options.collection;
+    }
+
+    if (options.dimensions !== undefined) {
+        target.dimensions = options.dimensions;
+    }
+
+    await Qdrant.deletePoints(
+        [createId(pid)],
+        Object.keys(target).length ? target : undefined
+    );
+
+    return true;
+}
+
+async function removePost(postOrPid, rawOptions = {}) {
+    const pid = Number(
+        typeof postOrPid === "object"
+            ? postOrPid?.pid
+            : postOrPid
+    );
 
     if (!Number.isSafeInteger(pid) || pid <= 0) {
         return false;
     }
 
-    return enqueuePostOperation(pid, () => deletePostPoint(pid));
+    const options = normalizeOptions(rawOptions);
+
+    trackPost(pid, options);
+
+    return enqueueTrackedOperation(
+        pid,
+        options,
+        () => deletePostPoint(pid, options)
+    );
 }
 
-async function indexPost(postOrPid) {
+async function indexPost(postOrPid, rawOptions = {}) {
     const pid = Number(
         typeof postOrPid === "object"
             ? postOrPid?.pid
@@ -69,20 +190,27 @@ async function indexPost(postOrPid) {
         throw new TypeError("Invalid post ID");
     }
 
-    return enqueuePostOperation(pid, () => indexPostUnlocked(pid));
+    const options = normalizeOptions(rawOptions);
+
+    trackPost(pid, options);
+
+    return enqueueTrackedOperation(
+        pid,
+        options,
+        () => indexPostUnlocked(pid, options)
+    );
 }
 
-async function indexPostUnlocked(pid) {
-
+async function indexPostUnlocked(pid, options = {}) {
     const meta = await Posts.getPostMeta(pid);
 
     if (!meta) {
-        await deletePostPoint(pid);
+        await deletePostPoint(pid, options);
         return false;
     }
 
     if (meta.deleted === true || Number(meta.deleted) === 1) {
-        await deletePostPoint(pid);
+        await deletePostPoint(pid, options);
         return false;
     }
 
@@ -99,11 +227,12 @@ async function indexPostUnlocked(pid) {
     const topic = await Topics.getTopic(tid);
 
     if (!topic || topic.deleted === true || Number(topic.deleted) === 1) {
-        await deletePostPoint(pid);
+        await deletePostPoint(pid, options);
         return false;
     }
 
     const settings = await Config.get();
+    const dimensions = options.dimensions ?? settings.embeddingDimensions;
     const cid = Number(topic.cid);
 
     if (
@@ -114,7 +243,7 @@ async function indexPostUnlocked(pid) {
             settings.excludedCategories.includes(cid)
         )
     ) {
-        await deletePostPoint(pid);
+        await deletePostPoint(pid, options);
         return false;
     }
 
@@ -123,43 +252,65 @@ async function indexPostUnlocked(pid) {
     const text = Embeddings.preparePost(post);
 
     if (!text) {
-        await deletePostPoint(pid);
+        await deletePostPoint(pid, options);
         return false;
     }
 
-    const vector = await Embeddings.create(text);
+    const vector = await Embeddings.create(
+        text,
+        options.dimensions !== undefined
+            ? { dimensions }
+            : {}
+    );
 
     if (
         !Array.isArray(vector) ||
-        vector.length !== settings.embeddingDimensions ||
+        vector.length !== dimensions ||
         !vector.every(Number.isFinite)
     ) {
         throw new Error("Invalid embedding returned for post " + pid);
     }
 
-    await Qdrant.ensureCollection();
+    const target = {};
 
-    await Qdrant.upsert([
-        {
-            id: createId(pid),
-            vector,
-            payload: {
-                type: "post",
-                pid,
-                tid,
-                uid,
-                cid
+    if (options.collection !== undefined) {
+        target.collection = options.collection;
+    }
+
+    if (options.dimensions !== undefined) {
+        target.dimensions = dimensions;
+    }
+
+    await Qdrant.ensureCollection(
+        Object.keys(target).length ? target : undefined
+    );
+
+    await Qdrant.upsert(
+        [
+            {
+                id: createId(pid),
+                vector,
+                payload: {
+                    type: "post",
+                    pid,
+                    tid,
+                    uid,
+                    cid
+                }
             }
-        }
-    ]);
+        ],
+        Object.keys(target).length ? target : undefined
+    );
 
     return true;
 }
 
-async function indexPosts(pids = []) {
+async function indexPosts(pids = [], rawOptions = {}) {
     if (!Array.isArray(pids)) {
         throw new TypeError("Post IDs must be an array");
     }
+
+    const options = normalizeOptions(rawOptions);
 
     const unique = [
         ...new Set(
@@ -175,7 +326,7 @@ async function indexPosts(pids = []) {
         try {
             results.push({
                 pid,
-                indexed: await indexPost(pid)
+                indexed: await indexPost(pid, options)
             });
         } catch (error) {
             const message = error instanceof Error
@@ -202,5 +353,9 @@ module.exports = {
     createId,
     indexPost,
     indexPosts,
-    removePost
+    removePost,
+    setDirtyTracker,
+    waitForIdle,
+    beginWriteBarrier,
+    endWriteBarrier
 };

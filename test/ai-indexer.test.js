@@ -10,7 +10,11 @@ function loadIndexer(overrides = {}) {
         upserted: [],
         operations: [],
         contentReads: 0,
-        topicReads: 0
+        topicReads: 0,
+        embeddingOptions: [],
+        ensureOptions: [],
+        upsertOptions: [],
+        deleteOptions: []
     };
 
     const settings = {
@@ -42,16 +46,27 @@ function loadIndexer(overrides = {}) {
         },
         "./embeddings": {
             preparePost: () => "Test post content",
-            create: async () => [0.1, 0.2, 0.3]
+            create: async (input, options) => {
+                calls.embeddingOptions.push(options);
+                const dimensions = options?.dimensions || 3;
+                return Array.from(
+                    { length: dimensions },
+                    (_, index) => (index + 1) / 10
+                );
+            }
         },
         "./qdrant": {
-            deletePoints: async ids => {
+            deletePoints: async (ids, options) => {
                 calls.deleted.push(ids);
+                calls.deleteOptions.push(options);
                 calls.operations.push("delete");
             },
-            ensureCollection: async () => {},
-            upsert: async points => {
+            ensureCollection: async options => {
+                calls.ensureOptions.push(options);
+            },
+            upsert: async (points, options) => {
                 calls.upserted.push(points);
+                calls.upsertOptions.push(options);
                 calls.operations.push("upsert");
             }
         },
@@ -242,6 +257,99 @@ describe("AI indexer", () => {
         assert.equal(await Indexer.indexPost(10), true);
         assert.equal(calls.upserted.length, 1);
         assert.equal(calls.upserted[0][0].payload.uid, 0);
+    });
+
+
+    it("indexes into a temporary collection with temporary dimensions", async () => {
+        const { Indexer, calls, settings } = loadIndexer();
+
+        assert.equal(
+            await Indexer.indexPost(10, {
+                collection: "nodebb_knowledge_migration",
+                dimensions: 5
+            }),
+            true
+        );
+
+        assert.equal(settings.embeddingDimensions, 3);
+        assert.deepEqual(calls.embeddingOptions[0], { dimensions: 5 });
+        assert.deepEqual(calls.ensureOptions[0], {
+            collection: "nodebb_knowledge_migration",
+            dimensions: 5
+        });
+        assert.deepEqual(calls.upsertOptions[0], {
+            collection: "nodebb_knowledge_migration",
+            dimensions: 5
+        });
+        assert.equal(calls.upserted[0][0].vector.length, 5);
+    });
+
+    it("deletes a post from a specified migration collection", async () => {
+        const { Indexer, calls } = loadIndexer();
+
+        assert.equal(
+            await Indexer.removePost(10, {
+                collection: "nodebb_knowledge_migration"
+            }),
+            true
+        );
+
+        assert.deepEqual(calls.deleteOptions[0], {
+            collection: "nodebb_knowledge_migration"
+        });
+    });
+
+    it("tracks normal index and removal operations synchronously", async () => {
+        const { Indexer } = loadIndexer();
+        const dirty = [];
+
+        Indexer.setDirtyTracker(pid => dirty.push(pid));
+
+        const indexing = Indexer.indexPost(10);
+        assert.deepEqual(dirty, [10]);
+        await indexing;
+
+        const removal = Indexer.removePost(11);
+        assert.deepEqual(dirty, [10, 11]);
+        await removal;
+
+        Indexer.setDirtyTracker(null);
+    });
+
+    it("does not track migration replay operations when track is false", async () => {
+        const { Indexer } = loadIndexer();
+        const dirty = [];
+
+        Indexer.setDirtyTracker(pid => dirty.push(pid));
+
+        await Indexer.indexPost(10, {
+            collection: "nodebb_knowledge_migration",
+            dimensions: 5,
+            track: false
+        });
+
+        await Indexer.removePost(11, {
+            collection: "nodebb_knowledge_migration",
+            track: false
+        });
+
+        assert.deepEqual(dirty, []);
+
+        Indexer.setDirtyTracker(null);
+    });
+
+    it("rejects invalid migration options", async () => {
+        const { Indexer } = loadIndexer();
+
+        await assert.rejects(
+            Indexer.indexPost(10, { dimensions: 0 }),
+            /Invalid embedding dimensions/
+        );
+
+        await assert.rejects(
+            Indexer.indexPost(10, { collection: "" }),
+            /Invalid Qdrant collection name/
+        );
     });
 
     it("indexes independently of the obsolete global provider setting", async () => {

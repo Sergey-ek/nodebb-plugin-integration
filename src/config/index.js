@@ -132,12 +132,10 @@ async function set(values = {}) {
         "embeddingBaseUrl",
         "embeddingApiKey",
         "embeddingModel",
-        "embeddingDimensions",
         "embeddingSendDimensions",
         "embeddingTimeout",
         "aiApiToken",
         "qdrantUrl",
-        "collection",
         "excludedCategories",
         "authMode",
         "mcpEnabled",
@@ -192,12 +190,6 @@ async function set(values = {}) {
         next.embeddingTimeout = Validation.validateLlmTimeout(values.embeddingTimeout);
     }
 
-    if (Object.prototype.hasOwnProperty.call(values, "embeddingDimensions")) {
-        next.embeddingDimensions = Validation.validateEmbeddingDimensions(
-            values.embeddingDimensions
-        );
-    }
-
     if (Object.prototype.hasOwnProperty.call(values, "aiApiToken")) {
         next.aiApiToken = Validation.validateAiApiToken(values.aiApiToken);
     }
@@ -243,6 +235,37 @@ async function set(values = {}) {
         }
     }
 
+    await getMeta().settings.set(SETTINGS_KEY, normalized);
+
+    return normalized;
+}
+
+async function commitEmbeddingMigration(values = {}) {
+    if (!values || typeof values !== "object" || Array.isArray(values)) {
+        throw new TypeError("Migration settings must be an object");
+    }
+
+    const collection =
+        typeof values.collection === "string"
+            ? values.collection.trim()
+            : "";
+
+    if (!collection || !/^[a-zA-Z0-9_-]+$/.test(collection)) {
+        throw new Error("Invalid Qdrant collection name");
+    }
+
+    const dimensions = Validation.validateEmbeddingDimensions(
+        values.dimensions
+    );
+
+    const current = await get();
+    const next = {
+        ...current,
+        collection,
+        embeddingDimensions: dimensions
+    };
+
+    const normalized = Validation.normalize(next, DEFAULTS);
     await getMeta().settings.set(SETTINGS_KEY, normalized);
 
     return normalized;
@@ -311,6 +334,7 @@ module.exports = {
     DEFAULTS,
     get,
     set,
+    commitEmbeddingMigration,
     info,
     adminInfo,
     regenerateBearerToken,

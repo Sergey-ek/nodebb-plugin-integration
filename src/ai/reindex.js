@@ -144,6 +144,12 @@ function start() {
         throw new Error("A full reindex is already running");
     }
 
+    const Migration = require("./migration");
+
+    if (Migration.isRunning()) {
+        throw new Error("An embedding migration is already running");
+    }
+
     running = true;
 
     state = {
@@ -173,7 +179,12 @@ function start() {
     return getStatus();
 }
 
+function isRunning() {
+    return running;
+}
+
 module.exports = {
     start,
-    getStatus
+    getStatus,
+    isRunning
 };

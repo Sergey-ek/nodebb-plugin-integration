@@ -18,13 +18,21 @@
 
         <div class="mb-3">
             <label class="form-label">{{tx("integration:admin-llm-key")}}</label>
-            <input
-                type="password"
-                class="form-control"
-                name="llmApiKey"
-                autocomplete="new-password"
-                placeholder="{{tx("integration:admin-keep-key")}}"
-            />
+            <div class="input-group">
+                <input
+                    type="password"
+                    class="form-control"
+                    name="llmApiKey"
+                    autocomplete="new-password"
+                    placeholder="{{tx("integration:admin-keep-key")}}"
+                />
+                <button class="btn btn-outline-secondary" type="button" id="toggleLlmApiKey">
+                    {{tx("integration:admin-key-show")}}
+                </button>
+                <button class="btn btn-outline-secondary" type="button" id="copyLlmApiKey">
+                    <i class="fa fa-copy"></i> {{tx("integration:admin-copy")}}
+                </button>
+            </div>
             <!-- IF settings.llmApiKeyConfigured -->
             <div class="form-text text-success">{{tx("integration:admin-key-configured")}}</div>
             <!-- ELSE -->
@@ -61,9 +69,17 @@
 
         <div class="mb-3">
             <label class="form-label">{{tx("integration:admin-embedding-key")}}</label>
-            <input type="password" class="form-control" name="embeddingApiKey"
-                autocomplete="new-password"
-                placeholder="{{tx("integration:admin-keep-key")}}" />
+            <div class="input-group">
+                <input type="password" class="form-control" name="embeddingApiKey"
+                    autocomplete="new-password"
+                    placeholder="{{tx("integration:admin-keep-key")}}" />
+                <button class="btn btn-outline-secondary" type="button" id="toggleEmbeddingApiKey">
+                    {{tx("integration:admin-key-show")}}
+                </button>
+                <button class="btn btn-outline-secondary" type="button" id="copyEmbeddingApiKey">
+                    <i class="fa fa-copy"></i> {{tx("integration:admin-copy")}}
+                </button>
+            </div>
             <!-- IF settings.embeddingApiKeyConfigured -->
             <div class="form-text text-success">{{tx("integration:admin-key-configured")}}</div>
             <!-- ELSE -->
@@ -73,8 +89,17 @@
 
         <div class="mb-3">
             <label class="form-label">{{tx("integration:admin-embedding-model")}}</label>
-            <input class="form-control" name="embeddingModel"
-                value="{settings.embeddingModel}" />
+            <div class="input-group">
+                <input class="form-control" name="embeddingModel"
+                    value="{settings.embeddingModel}" />
+                <button class="btn btn-outline-secondary" type="button" id="listEmbeddingModels">
+                    {{tx("integration:admin-embedding-list-models")}}
+                </button>
+            </div>
+            <div class="form-text" id="embedding-model-status"></div>
+            <button class="btn btn-outline-primary mt-2" type="button" id="testEmbeddingModel">
+                {{tx("integration:admin-embedding-test")}}
+            </button>
         </div>
 
         <div class="mb-3">
@@ -82,6 +107,21 @@
             <input class="form-control" type="number" name="embeddingDimensions"
                 value="{settings.embeddingDimensions}" min="1" />
             <div class="form-text">{{tx("integration:admin-embedding-help")}}</div>
+        </div>
+        <div class="mb-3">
+            <div class="small text-muted" id="embedding-migration-info"
+                role="status" aria-live="polite">
+                {{tx("integration:admin-migration-active")}}
+            </div>
+            <button class="btn btn-warning mt-2" type="button"
+                id="startEmbeddingMigration">
+                {{tx("integration:admin-migration-start")}}
+            </button>
+            <div class="form-text">
+                {{tx("integration:admin-migration-help")}}
+            </div>
+            <div class="small mt-2" id="embedding-migration-status"
+                role="status" aria-live="polite"></div>
         </div>
 
         <div class="mb-3 form-check">

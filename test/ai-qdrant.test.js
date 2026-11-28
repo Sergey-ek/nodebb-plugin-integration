@@ -19,7 +19,9 @@ function loadQdrant(options = {}) {
         getCollection: [],
         upsert: [],
         query: [],
-        delete: []
+        delete: [],
+        deleteCollection: [],
+        scroll: []
     };
 
     const behavior = {
@@ -105,6 +107,29 @@ function loadQdrant(options = {}) {
 
             return true;
         }
+
+        async deleteCollection(collection) {
+            calls.deleteCollection.push(collection);
+
+            if (behavior.deleteCollectionError) {
+                throw behavior.deleteCollectionError;
+            }
+
+            return true;
+        }
+
+        async scroll(collection, params) {
+            calls.scroll.push({ collection, params });
+
+            if (behavior.scrollError) {
+                throw behavior.scrollError;
+            }
+
+            return behavior.scrollResult || {
+                points: [],
+                next_page_offset: null
+            };
+        }
     }
 
     const Qdrant = proxyquire("../src/ai/qdrant", {
@@ -172,6 +197,90 @@ describe("AI Qdrant client", () => {
         });
     });
 
+    describe("collection lifecycle", () => {
+        it("returns collection information when the collection exists", async () => {
+            const { Qdrant, calls, behavior } = loadQdrant();
+
+            const result = await Qdrant.getCollectionInfo("nodebb_knowledge");
+
+            assert.equal(result, behavior.collectionInfo);
+            assert.deepEqual(calls.getCollection, ["nodebb_knowledge"]);
+        });
+
+        it("returns null when the collection does not exist", async () => {
+            const { Qdrant, calls } = loadQdrant({
+                behavior: { exists: false }
+            });
+
+            const result = await Qdrant.getCollectionInfo("missing_collection");
+
+            assert.equal(result, null);
+            assert.equal(calls.getCollection.length, 0);
+        });
+
+        it("creates a collection with the requested dimensions", async () => {
+            const { Qdrant, calls } = loadQdrant({
+                behavior: { exists: false }
+            });
+
+            await Qdrant.createCollection("migration_target", 1536);
+
+            assert.deepEqual(calls.createCollection, [{
+                collection: "migration_target",
+                config: {
+                    vectors: {
+                        size: 1536,
+                        distance: "Cosine"
+                    }
+                }
+            }]);
+        });
+
+        it("rejects creating a collection that already exists", async () => {
+            const { Qdrant, calls } = loadQdrant();
+
+            await assert.rejects(
+                Qdrant.createCollection("nodebb_knowledge", 3),
+                /already exists/
+            );
+
+            assert.equal(calls.createCollection.length, 0);
+        });
+
+        it("rejects invalid collection dimensions", async () => {
+            const { Qdrant, calls } = loadQdrant({
+                behavior: { exists: false }
+            });
+
+            await assert.rejects(
+                Qdrant.createCollection("migration_target", 0),
+                /positive integer/
+            );
+
+            assert.equal(calls.createCollection.length, 0);
+        });
+
+        it("deletes an existing collection", async () => {
+            const { Qdrant, calls } = loadQdrant();
+
+            const result = await Qdrant.deleteCollection("old_collection");
+
+            assert.equal(result, true);
+            assert.deepEqual(calls.deleteCollection, ["old_collection"]);
+        });
+
+        it("does nothing when deleting a missing collection", async () => {
+            const { Qdrant, calls } = loadQdrant({
+                behavior: { exists: false }
+            });
+
+            const result = await Qdrant.deleteCollection("missing_collection");
+
+            assert.equal(result, false);
+            assert.equal(calls.deleteCollection.length, 0);
+        });
+    });
+
     describe("ensureCollection()", () => {
         it("creates a missing collection with configured vector parameters", async () => {
             const { Qdrant, calls } = loadQdrant({
@@ -192,6 +301,32 @@ describe("AI Qdrant client", () => {
             }]);
 
             assert.equal(calls.getCollection.length, 0);
+        });
+
+        it("validates an explicitly selected collection and dimension", async () => {
+            const { Qdrant, calls, behavior } = loadQdrant({
+                behavior: {
+                    collectionInfo: {
+                        config: {
+                            params: {
+                                vectors: {
+                                    size: 1536,
+                                    distance: "Cosine"
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+
+            await Qdrant.ensureCollection({
+                collection: "migration_target",
+                dimensions: 1536
+            });
+
+            assert.deepEqual(calls.collectionExists, ["migration_target"]);
+            assert.deepEqual(calls.getCollection, ["migration_target"]);
+            assert.equal(behavior.collectionInfo.config.params.vectors.size, 1536);
         });
 
         it("accepts an existing compatible collection", async () => {
@@ -314,6 +449,19 @@ describe("AI Qdrant client", () => {
                     points
                 }
             }]);
+        });
+
+        it("writes to an explicitly selected migration collection", async () => {
+            const { Qdrant, calls } = loadQdrant();
+            const points = [{ id: "migration-point", vector: [0, 0, 0] }];
+
+            await Qdrant.upsert(points, {
+                collection: "migration_target",
+                dimensions: 1536
+            });
+
+            assert.equal(calls.upsert[0].collection, "migration_target");
+            assert.deepEqual(calls.upsert[0].params.points, points);
         });
 
         it("does nothing for an empty array", async () => {
@@ -444,6 +592,18 @@ describe("AI Qdrant client", () => {
                     points: ids
                 }
             }]);
+        });
+
+        it("deletes IDs from an explicitly selected collection", async () => {
+            const { Qdrant, calls } = loadQdrant();
+
+            await Qdrant.deletePoints(["point-1"], {
+                collection: "migration_target",
+                dimensions: 1536
+            });
+
+            assert.equal(calls.delete[0].collection, "migration_target");
+            assert.deepEqual(calls.delete[0].params.points, ["point-1"]);
         });
 
         it("does nothing for an empty array", async () => {

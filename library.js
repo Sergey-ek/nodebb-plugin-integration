@@ -54,11 +54,55 @@ function registerSocketHandlers() {
         return Config.regenerateAiApiToken();
     };
 
-    SocketPlugins.integration.listLlmModels = async function (socket) {
+    SocketPlugins.integration.listLlmModels = async function (socket, data = {}) {
         await SocketAdmin.before(socket, "admin.settings.set");
 
         const AI = require("./src/ai");
-        return AI.LLM.listModels();
+        const options = {
+            baseURL: data.baseURL,
+            timeout: data.timeout
+        };
+
+        if (typeof data.apiKey === "string" && data.apiKey.trim()) {
+            options.apiKey = data.apiKey;
+        }
+
+        return AI.LLM.listModels(options);
+    };
+
+    SocketPlugins.integration.listEmbeddingModels = async function (socket, data = {}) {
+        await SocketAdmin.before(socket, "admin.settings.set");
+
+        const AI = require("./src/ai");
+        const options = {
+            baseURL: data.baseURL,
+            timeout: data.timeout
+        };
+
+        if (typeof data.apiKey === "string" && data.apiKey.trim()) {
+            options.apiKey = data.apiKey;
+        }
+
+        return AI.Embeddings.listModels(options);
+    };
+
+    SocketPlugins.integration.testEmbeddingModel = async function (socket, data = {}) {
+        await SocketAdmin.before(socket, "admin.settings.set");
+
+        const AI = require("./src/ai");
+        const options = {
+            baseURL: data.baseURL,
+            timeout: data.timeout,
+            model: data.model,
+            dimensions: data.dimensions,
+            sendDimensions: data.sendDimensions
+        };
+
+        if (typeof data.apiKey === "string" && data.apiKey.trim()) {
+            options.apiKey = data.apiKey;
+        }
+
+        return AI.Embeddings.testModel(options);
     };
 
     SocketPlugins.integration.startFullReindex = async function (socket) {
@@ -73,6 +117,34 @@ function registerSocketHandlers() {
 
         const Reindex = require("./src/ai/reindex");
         return Reindex.getStatus();
+    };
+
+    SocketPlugins.integration.startEmbeddingMigration = async function (socket, data = {}) {
+        await SocketAdmin.before(socket, "admin.settings.set");
+
+        if (!data || typeof data !== "object" || Array.isArray(data)) {
+            throw new TypeError("Migration data must be an object");
+        }
+
+        const Migration = require("./src/ai/migration");
+
+        return Migration.start({
+            dimensions: data.dimensions
+        });
+    };
+
+    SocketPlugins.integration.getEmbeddingMigrationStatus = async function (socket) {
+        await SocketAdmin.before(socket, "admin.settings.set");
+
+        const Migration = require("./src/ai/migration");
+        return Migration.getStatus();
+    };
+
+    SocketPlugins.integration.getEmbeddingMigrationInfo = async function (socket) {
+        await SocketAdmin.before(socket, "admin.settings.set");
+
+        const Migration = require("./src/ai/migration");
+        return Migration.getInfo();
     };
 }
 

@@ -1,6 +1,6 @@
 "use strict";
 
-const OpenAI = require("openai");
+const OpenAICompatible = require("../openai-compatible");
 const Config = require("../../config");
 
 let client = null;
@@ -27,11 +27,10 @@ async function getClient() {
         return { client, settings };
     }
 
-    client = new OpenAI({
-        apiKey: settings.llmApiKey || "not-needed",
+    client = OpenAICompatible.createClient({
         baseURL: settings.llmBaseUrl,
-        timeout: settings.llmTimeout,
-        maxRetries: 2
+        apiKey: settings.llmApiKey,
+        timeout: settings.llmTimeout
     });
 
     clientFingerprint = key;
@@ -229,9 +228,14 @@ async function stream(params = {}) {
     return result;
 }
 
-async function listModels() {
-    const { client } = await getClient();
-    return client.models.list();
+async function listModels(options = {}) {
+    const settings = await Config.get();
+
+    return OpenAICompatible.listModels({
+        baseURL: options.baseURL ?? settings.llmBaseUrl,
+        apiKey: options.apiKey ?? settings.llmApiKey,
+        timeout: options.timeout ?? settings.llmTimeout
+    });
 }
 
 module.exports = {

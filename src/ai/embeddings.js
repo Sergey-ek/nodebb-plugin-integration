@@ -153,8 +153,8 @@ function preparePost(post) {
         .join("");
 }
 
-async function create(text) {
-    return OpenAICompatible.createEmbedding(text);
+async function create(text, options = {}) {
+    return OpenAICompatible.createEmbedding(text, options);
 }
 
 module.exports = {

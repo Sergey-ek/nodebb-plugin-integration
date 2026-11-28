@@ -1,6 +1,6 @@
 "use strict";
 
-const OpenAI = require("openai");
+const OpenAICompatible = require("../openai-compatible");
 const Config = require("../../config");
 
 let client = null;
@@ -27,11 +27,10 @@ async function getClient() {
         return { client, settings };
     }
 
-    client = new OpenAI({
-        apiKey: settings.embeddingApiKey || "not-needed",
+    client = OpenAICompatible.createClient({
         baseURL: settings.embeddingBaseUrl,
-        timeout: settings.embeddingTimeout,
-        maxRetries: 2
+        apiKey: settings.embeddingApiKey,
+        timeout: settings.embeddingTimeout
     });
 
     clientFingerprint = key;
@@ -39,15 +38,21 @@ async function getClient() {
     return { client, settings };
 }
 
-async function createEmbedding(input) {
+async function createEmbedding(input, options = {}) {
     if (typeof input !== "string" || !input.trim()) {
         throw new TypeError("Embedding input must be a non-empty string");
     }
 
+    if (!options || typeof options !== "object" || Array.isArray(options)) {
+        throw new TypeError("Embedding options must be an object");
+    }
+
     const { client, settings } = await getClient();
 
-    const model = settings.embeddingModel;
-    const dimensions = settings.embeddingDimensions;
+    const model = options.model ?? settings.embeddingModel;
+    const dimensions = options.dimensions ?? settings.embeddingDimensions;
+    const sendDimensions = options.sendDimensions ??
+        settings.embeddingSendDimensions;
 
     if (!model) {
         throw new Error("Embeddings model is not configured");
@@ -63,7 +68,7 @@ async function createEmbedding(input) {
         encoding_format: "float"
     };
 
-    if (settings.embeddingSendDimensions !== false) {
+    if (sendDimensions !== false) {
         params.dimensions = dimensions;
     }
 
@@ -87,4 +92,31 @@ async function createEmbedding(input) {
     return embedding;
 }
 
-module.exports = { createEmbedding };
+async function listModels(options = {}) {
+    const settings = await Config.get();
+
+    return OpenAICompatible.listModels({
+        baseURL: options.baseURL ?? settings.embeddingBaseUrl,
+        apiKey: options.apiKey ?? settings.embeddingApiKey,
+        timeout: options.timeout ?? settings.embeddingTimeout
+    });
+}
+
+async function testModel(options = {}) {
+    const settings = await Config.get();
+
+    return OpenAICompatible.testEmbedding({
+        baseURL: options.baseURL ?? settings.embeddingBaseUrl,
+        apiKey: options.apiKey ?? settings.embeddingApiKey,
+        timeout: options.timeout ?? settings.embeddingTimeout,
+        model: options.model ?? settings.embeddingModel,
+        dimensions: options.dimensions ?? settings.embeddingDimensions,
+        sendDimensions: options.sendDimensions ?? settings.embeddingSendDimensions
+    });
+}
+
+module.exports = {
+    createEmbedding,
+    listModels,
+    testModel
+};
