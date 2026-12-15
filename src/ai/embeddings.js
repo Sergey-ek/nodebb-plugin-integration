@@ -161,5 +161,7 @@ module.exports = {
     normalizeText,
     preparePost,
     create,
+    listModels: OpenAICompatible.listModels,
+    testModel: OpenAICompatible.testModel,
     MAX_TEXT_LENGTH
 };
