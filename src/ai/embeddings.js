@@ -3,7 +3,7 @@
 const parse5 = require("parse5");
 const OpenAICompatible = require("./embeddings/openai-compatible");
 
-const MAX_TEXT_LENGTH = 30000;
+const MAX_TEXT_LENGTH = 32767;
 
 const SKIP_TAGS = new Set([
     "script",
