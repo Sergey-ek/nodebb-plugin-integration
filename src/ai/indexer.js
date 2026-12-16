@@ -67,6 +67,13 @@ function normalizeOptions(options = {}) {
         result.track = options.track !== false;
     }
 
+    if (options.onStage !== undefined) {
+        if (typeof options.onStage !== "function") {
+            throw new TypeError("Indexer onStage must be a function");
+        }
+        result.onStage = options.onStage;
+    }
+
     return result;
 }
 
@@ -201,37 +208,111 @@ async function indexPost(postOrPid, rawOptions = {}) {
     );
 }
 
+async function runStage(pid, stage, operation, onStage) {
+    const reportStage = durationMs => {
+        if (typeof onStage !== "function") {
+            return;
+        }
+
+        try {
+            onStage(stage, durationMs);
+        } catch {
+            // Diagnostic callbacks must never interrupt indexing.
+        }
+    };
+
+    reportStage();
+
+    const startedAt = Date.now();
+
+    try {
+        const result = await operation();
+        reportStage(Date.now() - startedAt);
+        return result;
+    } catch (error) {
+        const durationMs = Date.now() - startedAt;
+        reportStage(durationMs);
+        const originalMessage = error instanceof Error
+            ? error.message
+            : String(error);
+
+        const wrapped = new Error(
+            `Post ${pid} [${stage}] failed after ${durationMs}ms: ${originalMessage}`
+        );
+
+        wrapped.pid = pid;
+        wrapped.stage = stage;
+        wrapped.durationMs = durationMs;
+        wrapped.originalMessage = originalMessage;
+        wrapped.cause = error;
+
+        throw wrapped;
+    }
+}
+
 async function indexPostUnlocked(pid, options = {}) {
-    const meta = await Posts.getPostMeta(pid);
+    const removePoint = () => runStage(
+        pid,
+        "qdrant_delete",
+        () => deletePostPoint(pid, options),
+        options.onStage
+    );
+
+    const meta = await runStage(
+        pid,
+        "post_metadata",
+        () => Posts.getPostMeta(pid),
+        options.onStage
+    );
 
     if (!meta) {
-        await deletePostPoint(pid, options);
+        await removePoint();
         return false;
     }
 
     if (meta.deleted === true || Number(meta.deleted) === 1) {
-        await deletePostPoint(pid, options);
+        await removePoint();
         return false;
     }
 
-    const tid = Number(meta.tid);
-    const uid = Number(meta.uid);
+    const { tid, uid } = await runStage(
+        pid,
+        "post_validation",
+        async () => {
+            const tid = Number(meta.tid);
+            const uid = Number(meta.uid);
 
-    if (
-        !Number.isSafeInteger(tid) || tid <= 0 ||
-        !Number.isSafeInteger(uid) || uid < 0
-    ) {
-        throw new Error("Invalid post metadata for post " + pid);
-    }
+            if (
+                !Number.isSafeInteger(tid) || tid <= 0 ||
+                !Number.isSafeInteger(uid) || uid < 0
+            ) {
+                throw new Error("Invalid post metadata for post " + pid);
+            }
 
-    const topic = await Topics.getTopic(tid);
+            return { tid, uid };
+        },
+        options.onStage
+    );
+
+    const topic = await runStage(
+        pid,
+        "topic",
+        () => Topics.getTopic(tid),
+        options.onStage
+    );
 
     if (!topic || topic.deleted === true || Number(topic.deleted) === 1) {
-        await deletePostPoint(pid, options);
+        await removePoint();
         return false;
     }
 
-    const settings = await Config.get();
+    const settings = await runStage(
+        pid,
+        "config",
+        () => Config.get(),
+        options.onStage
+    );
+
     const dimensions = options.dimensions ?? settings.embeddingDimensions;
     const cid = Number(topic.cid);
 
@@ -243,33 +324,56 @@ async function indexPostUnlocked(pid, options = {}) {
             settings.excludedCategories.includes(cid)
         )
     ) {
-        await deletePostPoint(pid, options);
+        await removePoint();
         return false;
     }
 
-    const content = await Posts.getPostContent(pid);
-    const post = { ...meta, ...content };
-    const text = Embeddings.preparePost(post);
-
-    if (!text) {
-        await deletePostPoint(pid, options);
-        return false;
-    }
-
-    const vector = await Embeddings.create(
-        text,
-        options.dimensions !== undefined
-            ? { dimensions }
-            : {}
+    const content = await runStage(
+        pid,
+        "post_content",
+        () => Posts.getPostContent(pid),
+        options.onStage
     );
 
-    if (
-        !Array.isArray(vector) ||
-        vector.length !== dimensions ||
-        !vector.every(Number.isFinite)
-    ) {
-        throw new Error("Invalid embedding returned for post " + pid);
+    const post = { ...meta, ...content };
+    const text = await runStage(
+        pid,
+        "prepare_post",
+        () => Embeddings.preparePost(post),
+        options.onStage
+    );
+
+    if (!text) {
+        await removePoint();
+        return false;
     }
+
+    const vector = await runStage(
+        pid,
+        "embeddings",
+        () => Embeddings.create(
+            text,
+            options.dimensions !== undefined
+                ? { dimensions }
+                : {}
+        ),
+        options.onStage
+    );
+
+    await runStage(
+        pid,
+        "embedding_validation",
+        async () => {
+            if (
+                !Array.isArray(vector) ||
+                vector.length !== dimensions ||
+                !vector.every(Number.isFinite)
+            ) {
+                throw new Error("Invalid embedding returned for post " + pid);
+            }
+        },
+        options.onStage
+    );
 
     const target = {};
 
@@ -281,25 +385,35 @@ async function indexPostUnlocked(pid, options = {}) {
         target.dimensions = dimensions;
     }
 
-    await Qdrant.ensureCollection(
-        Object.keys(target).length ? target : undefined
+    await runStage(
+        pid,
+        "qdrant_ensure",
+        () => Qdrant.ensureCollection(
+            Object.keys(target).length ? target : undefined
+        ),
+        options.onStage
     );
 
-    await Qdrant.upsert(
-        [
-            {
-                id: createId(pid),
-                vector,
-                payload: {
-                    type: "post",
-                    pid,
-                    tid,
-                    uid,
-                    cid
+    await runStage(
+        pid,
+        "qdrant_upsert",
+        () => Qdrant.upsert(
+            [
+                {
+                    id: createId(pid),
+                    vector,
+                    payload: {
+                        type: "post",
+                        pid,
+                        tid,
+                        uid,
+                        cid
+                    }
                 }
-            }
-        ],
-        Object.keys(target).length ? target : undefined
+            ],
+            Object.keys(target).length ? target : undefined
+        ),
+        options.onStage
     );
 
     return true;

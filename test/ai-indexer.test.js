@@ -131,6 +131,77 @@ describe("AI indexer", () => {
         assert.equal(calls.deleted.length, 1);
     });
 
+    it("reports each successful indexing stage and its duration", async () => {
+        const { Indexer } = loadIndexer();
+        const started = [];
+        const completed = [];
+
+        assert.equal(await Indexer.indexPost(10, {
+            onStage: (stage, durationMs) => {
+                if (durationMs === undefined) {
+                    started.push(stage);
+                } else {
+                    completed.push({ stage, durationMs });
+                }
+            }
+        }), true);
+
+        const expected = [
+            "post_metadata",
+            "post_validation",
+            "topic",
+            "config",
+            "post_content",
+            "prepare_post",
+            "embeddings",
+            "embedding_validation",
+            "qdrant_ensure",
+            "qdrant_upsert"
+        ];
+
+        assert.deepEqual(started, expected);
+        assert.deepEqual(completed.map(item => item.stage), expected);
+        assert.ok(completed.every(item => (
+            Number.isFinite(item.durationMs) && item.durationMs >= 0
+        )));
+    });
+
+    it("continues indexing when a diagnostic callback throws", async () => {
+        const { Indexer, calls } = loadIndexer();
+
+        assert.equal(await Indexer.indexPost(10, {
+            onStage: () => {
+                throw new Error("Diagnostic callback failed");
+            }
+        }), true);
+
+        assert.equal(calls.upserted.length, 1);
+    });
+
+    it("reports invalid metadata as a post_validation failure", async () => {
+        const { Indexer } = loadIndexer({
+            "../nodebb/posts": {
+                getPostMeta: async pid => ({
+                    pid,
+                    tid: 0,
+                    uid: 2,
+                    deleted: 0
+                })
+            }
+        });
+
+        await assert.rejects(
+            Indexer.indexPost(10, {
+                onStage: () => {}
+            }),
+            error => (
+                error.stage === "post_validation" &&
+                error.pid === 10 &&
+                error.originalMessage === "Invalid post metadata for post 10"
+            )
+        );
+    });
+
     it("indexes a post from an active topic", async () => {
         const { Indexer, calls } = loadIndexer();
 

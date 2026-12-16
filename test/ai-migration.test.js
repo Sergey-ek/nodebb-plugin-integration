@@ -305,6 +305,44 @@ describe("Embedding dimension migration", () => {
         });
     });
 
+    it("reports the failed post and stage without duplicating the error", async () => {
+        const { Migration } = loadMigration({
+            indexPost: async (pid, options) => {
+                if (pid === 2) {
+                    options.onStage?.("embeddings");
+                    options.onStage?.("embeddings", 17);
+                    throw new Error("Request timed out");
+                }
+
+                return true;
+            }
+        });
+
+        await withoutConsoleErrors(async () => {
+            Migration.start({ dimensions: 5 });
+
+            const status = await waitForCompletion(Migration);
+
+            assert.equal(status.status, "failed");
+            assert.equal(status.failed, 1);
+            assert.equal(status.errors.length, 1);
+            assert.deepEqual(status.stageTimings.embeddings, {
+                count: 1,
+                totalMs: 17,
+                maxMs: 17,
+                lastMs: 17
+            });
+            assert.deepEqual(status.lastFailure, {
+                pid: 2,
+                stage: "embeddings",
+                durationMs: null,
+                message: "Request timed out"
+            });
+            assert.equal(status.currentPid, null);
+            assert.equal(status.currentStage, null);
+        });
+    });
+
     it("rejects a migration when the requested dimension is already active", async () => {
         const { Migration, calls } = loadMigration();
 

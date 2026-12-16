@@ -132,6 +132,6 @@ describe("AI embeddings text preparation", () => {
     });
 
     it("exports the expected maximum text length", () => {
-        assert.equal(Embeddings.MAX_TEXT_LENGTH, 30000);
+        assert.equal(Embeddings.MAX_TEXT_LENGTH, 32767);
     });
 });

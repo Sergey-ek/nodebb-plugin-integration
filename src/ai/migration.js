@@ -27,6 +27,7 @@ function createInitialState() {
         failed: 0,
         replayed: 0,
         errors: [],
+        stageTimings: {},
         oldCollection: null,
         newCollection: null,
         oldDimensions: null,
@@ -34,6 +35,9 @@ function createInitialState() {
         startedAt: null,
         finishedAt: null,
         lastError: null,
+        lastFailure: null,
+        currentPid: null,
+        currentStage: null,
         cleanupWarning: null
     };
 }
@@ -52,6 +56,17 @@ function setError(error) {
 
     state.lastError = message;
     state.errors.push(message);
+
+    if (error && typeof error === "object" && error.pid != null) {
+        state.lastFailure = {
+            pid: error.pid,
+            stage: error.stage || null,
+            durationMs: Number.isFinite(error.durationMs)
+                ? error.durationMs
+                : null,
+            message: error.originalMessage || message
+        };
+    }
 }
 
 function createCollectionName(base) {
@@ -103,11 +118,32 @@ function addDirty(pid) {
 }
 
 async function indexTargetPost(pid, target) {
+    state.currentPid = pid;
+    state.currentStage = "starting";
+
     try {
         const indexed = await Indexer.indexPost(pid, {
             collection: target.collection,
             dimensions: target.dimensions,
-            track: false
+            track: false,
+            onStage: (stage, durationMs) => {
+                state.currentStage = stage;
+
+                if (Number.isFinite(durationMs)) {
+                    const stats = state.stageTimings[stage] || {
+                        count: 0,
+                        totalMs: 0,
+                        maxMs: 0,
+                        lastMs: 0
+                    };
+
+                    stats.count += 1;
+                    stats.totalMs += durationMs;
+                    stats.maxMs = Math.max(stats.maxMs, durationMs);
+                    stats.lastMs = durationMs;
+                    state.stageTimings[stage] = stats;
+                }
+            }
         });
 
         if (indexed) {
@@ -119,8 +155,25 @@ async function indexTargetPost(pid, target) {
         return indexed;
     } catch (error) {
         state.failed += 1;
-        setError(error);
-        throw error;
+
+        const failure = error instanceof Error
+            ? error
+            : new Error(String(error));
+
+        if (failure.pid == null) {
+            failure.pid = pid;
+        }
+        if (!failure.stage) {
+            failure.stage = state.currentStage || "indexing";
+        }
+        if (!Number.isFinite(failure.durationMs)) {
+            failure.durationMs = null;
+        }
+
+        throw failure;
+    } finally {
+        state.currentPid = null;
+        state.currentStage = null;
     }
 }
 
