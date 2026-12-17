@@ -78,6 +78,14 @@ function validateEmbeddingDimensions(value) {
     return dimensions;
 }
 
+function validateBootstrapRetries(value) {
+    const retries = Number(value);
+    if (!Number.isSafeInteger(retries) || retries < 0 || retries > 5) {
+        throw new Error("Bootstrap retries must be between 0 and 5");
+    }
+    return retries;
+}
+
 function validateAiApiToken(value) {
     if (typeof value !== "string" || /[\\r\\n\\s]/.test(value)) {
         throw new Error("Invalid AI API Token");
@@ -244,6 +252,26 @@ function normalize(values = {}, defaults) {
         result.embeddingDimensions = defaults.embeddingDimensions;
     }
 
+    // The target dimensions are independent from the active collection.
+    // On existing installations, inherit the active value when unset.
+    try {
+        result.embeddingTargetDimensions = validateEmbeddingDimensions(
+            Object.prototype.hasOwnProperty.call(values, "embeddingTargetDimensions")
+                ? values.embeddingTargetDimensions
+                : result.embeddingDimensions
+        );
+    } catch {
+        result.embeddingTargetDimensions = result.embeddingDimensions;
+    }
+
+    try {
+        result.bootstrapMaxRetries = validateBootstrapRetries(
+            result.bootstrapMaxRetries
+        );
+    } catch {
+        result.bootstrapMaxRetries = defaults.bootstrapMaxRetries;
+    }
+
     result.embeddingSendDimensions =
         Object.prototype.hasOwnProperty.call(result, "embeddingSendDimensions")
             ? normalizeBoolean(result.embeddingSendDimensions)
@@ -330,6 +358,7 @@ module.exports = {
     validateNodebbUrl,
     validateLlmTimeout,
     validateEmbeddingDimensions,
+    validateBootstrapRetries,
     validateAiApiToken,
     validateAuthMode,
     validateMcpHost,

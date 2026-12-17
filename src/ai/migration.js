@@ -8,10 +8,12 @@ const Posts = require("../nodebb/posts");
 const Indexer = require("./indexer");
 const Qdrant = require("./qdrant");
 const Reindex = require("./reindex");
+const OperationLock = require("./operation-lock");
 
 const PAGE_SIZE = 256;
 
 let running = false;
+let releaseOperation = null;
 let dirty = new Set();
 
 let state = createInitialState();
@@ -386,6 +388,8 @@ async function run(dimensions) {
 
         state.finishedAt = new Date().toISOString();
         running = false;
+        releaseOperation?.();
+        releaseOperation = null;
     }
 }
 
@@ -406,6 +410,7 @@ function start(options = {}) {
         options.dimensions
     );
 
+    releaseOperation = OperationLock.acquire("migration");
     running = true;
 
     state = createInitialState();
@@ -420,6 +425,8 @@ function start(options = {}) {
         state.phase = "finished";
         state.finishedAt = new Date().toISOString();
         running = false;
+        releaseOperation?.();
+        releaseOperation = null;
     });
 
     return getStatus();

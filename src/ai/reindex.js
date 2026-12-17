@@ -3,10 +3,12 @@
 const Posts = require("../nodebb/posts");
 const Indexer = require("./indexer");
 const Qdrant = require("./qdrant");
+const OperationLock = require("./operation-lock");
 
 const PAGE_SIZE = 256;
 
 let running = false;
+let releaseOperation = null;
 
 let state = {
     status: "idle",
@@ -136,6 +138,8 @@ async function run() {
     } finally {
         state.finishedAt = new Date().toISOString();
         running = false;
+        releaseOperation?.();
+        releaseOperation = null;
     }
 }
 
@@ -150,6 +154,7 @@ function start() {
         throw new Error("An embedding migration is already running");
     }
 
+    releaseOperation = OperationLock.acquire("reindex");
     running = true;
 
     state = {
@@ -174,6 +179,8 @@ function start() {
         state.phase = "finished";
         state.finishedAt = new Date().toISOString();
         running = false;
+        releaseOperation?.();
+        releaseOperation = null;
     });
 
     return getStatus();

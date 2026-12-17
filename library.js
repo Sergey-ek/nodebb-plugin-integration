@@ -119,6 +119,20 @@ function registerSocketHandlers() {
         return Reindex.getStatus();
     };
 
+    SocketPlugins.integration.startEmbeddingBootstrap = async function (socket) {
+        await SocketAdmin.before(socket, "admin.settings.set");
+
+        const Bootstrap = require("./src/ai/bootstrap");
+        return Bootstrap.start();
+    };
+
+    SocketPlugins.integration.getEmbeddingBootstrapStatus = async function (socket) {
+        await SocketAdmin.before(socket, "admin.settings.set");
+
+        const Bootstrap = require("./src/ai/bootstrap");
+        return Bootstrap.getStatus();
+    };
+
     SocketPlugins.integration.startEmbeddingMigration = async function (socket, data = {}) {
         await SocketAdmin.before(socket, "admin.settings.set");
 

@@ -104,9 +104,26 @@
 
         <div class="mb-3">
             <label class="form-label">{{tx("integration:admin-embedding-dimensions")}}</label>
-            <input class="form-control" type="number" name="embeddingDimensions"
-                value="{settings.embeddingDimensions}" min="1" />
+            <input class="form-control" type="number" name="embeddingTargetDimensions"
+                value="{settings.embeddingTargetDimensions}" min="1" />
             <div class="form-text">{{tx("integration:admin-embedding-help")}}</div>
+        </div>
+        <div class="mb-3">
+            <label class="form-label">{{tx("integration:admin-bootstrap-retries")}}</label>
+            <input class="form-control" type="number" name="bootstrapMaxRetries"
+                value="{settings.bootstrapMaxRetries}" min="0" max="5" />
+            <div class="form-text">{{tx("integration:admin-bootstrap-retries-help")}}</div>
+        </div>
+        <div class="mb-3">
+            <button class="btn btn-primary" type="button"
+                id="startEmbeddingBootstrap">
+                {{tx("integration:admin-bootstrap-start")}}
+            </button>
+            <div class="form-text">
+                {{tx("integration:admin-bootstrap-help")}}
+            </div>
+            <div class="small mt-2" id="embedding-bootstrap-status"
+                role="status" aria-live="polite"></div>
         </div>
         <div class="mb-3">
             <div class="small text-muted" id="embedding-migration-info"

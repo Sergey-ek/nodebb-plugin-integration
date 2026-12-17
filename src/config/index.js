@@ -13,6 +13,8 @@ const DEFAULTS = Object.freeze({
     embeddingApiKey: "",
     embeddingModel: "",
     embeddingDimensions: 1536,
+    embeddingTargetDimensions: 1536,
+    bootstrapMaxRetries: 2,
     embeddingSendDimensions: true,
     embeddingTimeout: 60000,
 
@@ -132,6 +134,8 @@ async function set(values = {}) {
         "embeddingBaseUrl",
         "embeddingApiKey",
         "embeddingModel",
+        "embeddingTargetDimensions",
+        "bootstrapMaxRetries",
         "embeddingSendDimensions",
         "embeddingTimeout",
         "aiApiToken",
@@ -188,6 +192,18 @@ async function set(values = {}) {
 
     if (Object.prototype.hasOwnProperty.call(values, "embeddingTimeout")) {
         next.embeddingTimeout = Validation.validateLlmTimeout(values.embeddingTimeout);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(values, "embeddingTargetDimensions")) {
+        next.embeddingTargetDimensions = Validation.validateEmbeddingDimensions(
+            values.embeddingTargetDimensions
+        );
+    }
+
+    if (Object.prototype.hasOwnProperty.call(values, "bootstrapMaxRetries")) {
+        next.bootstrapMaxRetries = Validation.validateBootstrapRetries(
+            values.bootstrapMaxRetries
+        );
     }
 
     if (Object.prototype.hasOwnProperty.call(values, "aiApiToken")) {
@@ -284,6 +300,8 @@ async function info() {
         embeddingApiKeyConfigured: Boolean(settings.embeddingApiKey),
         embeddingModel: settings.embeddingModel,
         embeddingDimensions: settings.embeddingDimensions,
+        embeddingTargetDimensions: settings.embeddingTargetDimensions,
+        bootstrapMaxRetries: settings.bootstrapMaxRetries,
         embeddingSendDimensions: settings.embeddingSendDimensions,
         embeddingTimeout: settings.embeddingTimeout,
 

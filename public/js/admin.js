@@ -350,7 +350,7 @@ define(
 
                 options.model = form.find('[name="embeddingModel"]').val();
                 options.dimensions = Number(
-                    form.find('[name="embeddingDimensions"]').val()
+                    form.find('[name="embeddingTargetDimensions"]').val()
                 );
                 options.sendDimensions = form
                     .find('[name="embeddingSendDimensions"]')
@@ -382,19 +382,30 @@ define(
             const migrationButton = $("#startEmbeddingMigration");
             const migrationStatus = $("#embedding-migration-status");
             const migrationInfo = $("#embedding-migration-info");
-            const dimensionsField = form.find('[name="embeddingDimensions"]');
+            const dimensionsField = form.find('[name="embeddingTargetDimensions"]');
+            const bootstrapButton = $("#startEmbeddingBootstrap");
+            const bootstrapStatus = $("#embedding-bootstrap-status");
 
             let reindexPollTimer = null;
             let migrationPollTimer = null;
+            let bootstrapPollTimer = null;
             let reindexRunning = false;
             let migrationRunning = false;
+            let bootstrapRunning = false;
             let qdrantAvailable = false;
 
             function updateActionButtons() {
-                reindexButton.prop("disabled", reindexRunning || migrationRunning);
+                const operationRunning =
+                    reindexRunning || migrationRunning || bootstrapRunning;
+
+                reindexButton.prop("disabled", operationRunning);
                 migrationButton.prop(
                     "disabled",
-                    !qdrantAvailable || reindexRunning || migrationRunning
+                    !qdrantAvailable || operationRunning
+                );
+                bootstrapButton.prop(
+                    "disabled",
+                    !qdrantAvailable || operationRunning
                 );
             }
 
@@ -473,7 +484,7 @@ define(
             }
 
             reindexButton.on("click", async function () {
-                if (migrationRunning) {
+                if (reindexRunning || migrationRunning || bootstrapRunning) {
                     return;
                 }
 
@@ -516,8 +527,6 @@ define(
 
                 const collection = result.collection || "—";
                 const dimension = result.dimensions || 1536;
-
-                dimensionsField.val(dimension);
 
                 let message =
                     `${await tx("admin-migration-active")}: ` +
@@ -659,7 +668,12 @@ define(
             }
 
             migrationButton.on("click", async function () {
-                if (migrationRunning || reindexRunning || !qdrantAvailable) {
+                if (
+                    migrationRunning ||
+                    reindexRunning ||
+                    bootstrapRunning ||
+                    !qdrantAvailable
+                ) {
                     return;
                 }
 
@@ -703,9 +717,229 @@ define(
                 );
             });
 
+            async function renderBootstrapStatus(result) {
+                if (!result) {
+                    return;
+                }
+
+                const wasBootstrapRunning = bootstrapRunning;
+                bootstrapRunning = result.status === "running";
+                updateActionButtons();
+
+                if (wasBootstrapRunning && !bootstrapRunning) {
+                    refreshMigrationInfo();
+                }
+
+                let message;
+
+                if (bootstrapRunning) {
+                    message = await tx("admin-bootstrap-running");
+                } else if (result.status === "completed") {
+                    message = await tx("admin-bootstrap-completed");
+                } else if (result.status === "completed_with_errors") {
+                    message = await tx("admin-bootstrap-completed-errors");
+                } else if (
+                    result.status === "failed" ||
+                    result.status === "failed_rollback"
+                ) {
+                    message = await tx("admin-bootstrap-failed");
+                } else {
+                    message = await tx("admin-bootstrap-idle");
+                }
+
+                const progress = [
+                    `${await tx("admin-bootstrap-processed")}: ${result.processed || 0}/${result.total || 0}`,
+                    `${await tx("admin-reindex-indexed")}: ${result.indexed || 0}`,
+                    `${await tx("admin-reindex-skipped")}: ${result.skipped || 0}`,
+                    `${await tx("admin-reindex-errors")}: ${result.failed || 0}`,
+                    `${await tx("admin-bootstrap-attempts")}: ${result.attempts || 0}`,
+                    `${await tx("admin-migration-replayed")}: ${result.replayed || 0}`
+                ].join(" · ");
+
+                bootstrapStatus.empty().append(
+                    $("<div>", {
+                        text: message +
+                            (result.status === "idle" ? "" : " — " + progress)
+                    })
+                );
+
+                if (result.phase) {
+                    bootstrapStatus.append(
+                        $("<div>", {
+                            class: "text-muted mt-1",
+                            text: `${await tx("admin-bootstrap-phase")}: ${result.phase}`
+                        })
+                    );
+                }
+
+                if (result.currentPid) {
+                    bootstrapStatus.append(
+                        $("<div>", {
+                            class: "text-muted",
+                            text: `${await tx("admin-bootstrap-current-post")}: ` +
+                                `${result.currentPid} (${result.currentStage || "—"})`
+                        })
+                    );
+                }
+
+                if (result.newCollection) {
+                    bootstrapStatus.append(
+                        $("<div>", {
+                            class: "mt-1",
+                            text: `${await tx("admin-bootstrap-new-collection")}: ` +
+                                `${result.newCollection}`
+                        })
+                    );
+                }
+
+                if (result.oldCollection) {
+                    bootstrapStatus.append(
+                        $("<div>", {
+                            class: "text-muted",
+                            text: `${await tx("admin-bootstrap-old-collection")}: ` +
+                                `${result.oldCollection}`
+                        })
+                    );
+                }
+
+                if (result.oldDimensions || result.newDimensions) {
+                    bootstrapStatus.append(
+                        $("<div>", {
+                            class: "text-muted",
+                            text: `${await tx("admin-bootstrap-dimensions")}: ` +
+                                `${result.oldDimensions || "—"} → ` +
+                                `${result.newDimensions || "—"}`
+                        })
+                    );
+                }
+
+                if (Array.isArray(result.errors) && result.errors.length) {
+                    bootstrapStatus.append(
+                        $("<div>", {
+                            class: "text-danger mt-2",
+                            text: await tx("admin-bootstrap-error-list")
+                        })
+                    );
+
+                    const attemptsLabel = await tx("admin-bootstrap-attempts");
+
+                    result.errors.forEach(error => {
+                        const details = [
+                            error.pid ? `PID ${error.pid}` : null,
+                            error.stage || null,
+                            error.attempts
+                                ? `${error.attempts} ${attemptsLabel}`
+                                : null,
+                            error.message || null
+                        ].filter(Boolean).join(" — ");
+
+                        bootstrapStatus.append(
+                            $("<div>", {
+                                class: "text-danger small",
+                                text: details
+                            })
+                        );
+                    });
+                }
+
+                if (result.lastError && !result.errors?.length) {
+                    bootstrapStatus.append(
+                        $("<div>", {
+                            class: "text-danger mt-1",
+                            text: result.lastError
+                        })
+                    );
+                }
+
+                if (result.cleanupWarning) {
+                    bootstrapStatus.append(
+                        $("<div>", {
+                            class: "text-warning mt-1",
+                            text: result.cleanupWarning
+                        })
+                    );
+                }
+            }
+
+            function scheduleBootstrapPoll() {
+                if (bootstrapPollTimer) {
+                    clearTimeout(bootstrapPollTimer);
+                }
+
+                bootstrapPollTimer = setTimeout(refreshBootstrapStatus, 1500);
+            }
+
+            function refreshBootstrapStatus() {
+                socket.emit(
+                    "plugins.integration.getEmbeddingBootstrapStatus",
+                    {},
+                    async function (error, result) {
+                        if (error) {
+                            bootstrapStatus.text(
+                                error.message ||
+                                await tx("admin-bootstrap-status-error")
+                            );
+
+                            if (bootstrapRunning) {
+                                scheduleBootstrapPoll();
+                            }
+
+                            return;
+                        }
+
+                        await renderBootstrapStatus(result);
+
+                        if (result && result.status === "running") {
+                            scheduleBootstrapPoll();
+                        }
+                    }
+                );
+            }
+
+            bootstrapButton.on("click", async function () {
+                if (
+                    bootstrapRunning ||
+                    migrationRunning ||
+                    reindexRunning ||
+                    !qdrantAvailable
+                ) {
+                    return;
+                }
+
+                if (!window.confirm(await tx("admin-bootstrap-confirm"))) {
+                    return;
+                }
+
+                bootstrapButton.prop("disabled", true);
+                bootstrapStatus.text(await tx("admin-bootstrap-starting"));
+
+                socket.emit(
+                    "plugins.integration.startEmbeddingBootstrap",
+                    {},
+                    async function (error, result) {
+                        if (error) {
+                            bootstrapRunning = false;
+                            updateActionButtons();
+                            bootstrapStatus.text(
+                                error.message ||
+                                await tx("admin-bootstrap-start-error")
+                            );
+                            return;
+                        }
+
+                        await renderBootstrapStatus(result);
+
+                        if (result && result.status === "running") {
+                            scheduleBootstrapPoll();
+                        }
+                    }
+                );
+            });
+
             refreshMigrationInfo();
             refreshMigrationStatus();
             refreshReindexStatus();
+            refreshBootstrapStatus();
         };
 
         return ACP;
