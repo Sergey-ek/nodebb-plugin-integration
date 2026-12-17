@@ -5,6 +5,27 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to Semantic Versioning.
 
+## [0.7.2] - 2026-12-17
+
+### Added
+- Added an ACP workflow to bootstrap a Qdrant knowledge collection from scratch, with progress reporting and retries for failed posts.
+- Added manual indexing of an individual forum post from ACP.
+- Added an exact count of indexed post vectors to the Qdrant collection settings in ACP, refreshed periodically.
+- Added shared operation locking for bootstrap, full reindexing and embedding-dimension migration.
+
+### Changed
+- Improved indexing consistency while bulk operations are running by coordinating post updates with the active operation.
+- Improved bootstrap and migration diagnostics with stage timings, failure details and operation state.
+- Extended Embeddings request timeout handling for long-running indexing jobs.
+- Updated the OpenAI-compatible request transport.
+
+### Testing
+- Verified the complete test suite: 564 passing.
+
+### Upgrade notes
+- No Qdrant dimension migration or full reindex is required solely for upgrading from 0.7.1.
+- Existing Qdrant collections and vectors remain in place. Use bootstrap when creating the index from scratch and manual single-post indexing when an individual post needs to be indexed again.
+
 ## [0.7.1] - 2026-11-28
 
 ### Added

@@ -6,7 +6,7 @@ The plugin connects NodeBB to AI services, provides permission-aware semantic se
 
 **Translations:** [Русский](README.ru.md) · [简体中文](README.zh-CN.md)
 
-- **Version:** 0.7.1
+- **Version:** 0.7.2
 - **License:** MIT
 - **NodeBB:** 4.x
 - **Node.js:** >= 22
@@ -127,6 +127,12 @@ Version 0.7.1 adds a dedicated migration workflow for changing the embedding vec
 If you are upgrading from 0.7.0 and your current Embeddings configuration and Qdrant collection are already compatible, you do not need to run a dimension migration solely because of this upgrade. A regular full reindex remains a separate operation.
 
 When changing the embedding dimensions, use the dedicated dimension migration action instead of changing the collection dimensions manually or attempting to use a regular full reindex. The migration regenerates vectors with the currently configured Embeddings provider and model.
+
+### Version 0.7.2
+
+Version 0.7.2 adds a Qdrant bootstrap workflow for creating the knowledge index from scratch, manual single-post indexing and an indexed-post counter in ACP. Bootstrap, full reindexing and embedding-dimension migration now share operation coordination to prevent conflicting operations.
+
+The upgrade from 0.7.1 does not require a dimension migration or full reindex solely because of the version change. Existing Qdrant collections and vectors remain in place. Use bootstrap when creating the index from scratch and manual single-post indexing when an individual post needs to be indexed again.
 
 ## Configuration
 
