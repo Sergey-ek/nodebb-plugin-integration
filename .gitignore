@@ -17,3 +17,7 @@ public/oauth-test-client.json
 .auth-mode-*/
 
 /summary
+
+# Local AI templates and backup files
+public/templates/ai/
+*.bak

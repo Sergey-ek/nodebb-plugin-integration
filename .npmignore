@@ -5,3 +5,7 @@
 
 # Local OAuth test client
 /public/oauth-test-client.json
+
+# Unpublished AI UI templates
+/public/templates/ai/en.tpl
+/public/templates/ai/ru.tpl

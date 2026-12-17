@@ -1,8 +1,9 @@
-*.bak*
-**/*.bak*
+templates/ai/en.tpl
+templates/ai/ru.tpl
 
-# Local OAuth test client
-oauth-test-client.json
+# Local backup files
+**/*.bak*
+**/*.before*
 
 # Local OAuth test client
 oauth-test-client.json
