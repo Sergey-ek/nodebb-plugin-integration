@@ -204,6 +204,8 @@
                 name="collection"
                 value="{settings.collection}"
             />
+            <div class="small text-muted mt-2" id="qdrant-indexed-posts"
+                role="status" aria-live="polite"></div>
         </div>
 
         <hr />

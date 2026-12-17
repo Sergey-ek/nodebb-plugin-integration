@@ -65,6 +65,29 @@ async function collectionExists(qdrant, collection) {
     return result.exists === true;
 }
 
+async function countPosts(collection) {
+    const name = validateCollection(collection);
+    const qdrant = await getClient();
+
+    if (!(await collectionExists(qdrant, name))) {
+        return null;
+    }
+
+    const result = await qdrant.count(name, {
+        exact: true,
+        filter: {
+            must: [
+                {
+                    key: "type",
+                    match: { value: "post" }
+                }
+            ]
+        }
+    });
+
+    return Number.isSafeInteger(result.count) ? result.count : 0;
+}
+
 async function getCollectionInfo(collection) {
     const name = validateCollection(collection);
     const qdrant = await getClient();
@@ -253,6 +276,7 @@ async function scrollPosts(offset, limit = 256, options = {}) {
 module.exports = {
     getClient,
     getCollectionInfo,
+    countPosts,
     createCollection,
     deleteCollection,
     ensureCollection,

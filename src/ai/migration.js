@@ -442,6 +442,7 @@ async function getInfo() {
         source: "settings",
         qdrantAvailable: false,
         collectionExists: false,
+        indexedPosts: null,
         warning: null
     };
 
@@ -453,6 +454,7 @@ async function getInfo() {
             result.collectionExists = true;
             result.dimensions = getCollectionDimensions(info);
             result.source = "qdrant";
+            result.indexedPosts = await Qdrant.countPosts(settings.collection);
         }
     } catch (error) {
         result.warning = error instanceof Error

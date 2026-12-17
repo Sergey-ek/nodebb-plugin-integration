@@ -382,6 +382,7 @@ define(
             const migrationButton = $("#startEmbeddingMigration");
             const migrationStatus = $("#embedding-migration-status");
             const migrationInfo = $("#embedding-migration-info");
+            const indexedPostsInfo = $("#qdrant-indexed-posts");
             const dimensionsField = form.find('[name="embeddingTargetDimensions"]');
             const bootstrapButton = $("#startEmbeddingBootstrap");
             const bootstrapStatus = $("#embedding-bootstrap-status");
@@ -389,6 +390,7 @@ define(
             let reindexPollTimer = null;
             let migrationPollTimer = null;
             let bootstrapPollTimer = null;
+            let migrationInfoPollTimer = null;
             let reindexRunning = false;
             let migrationRunning = false;
             let bootstrapRunning = false;
@@ -549,7 +551,38 @@ define(
                 }
 
                 migrationInfo.text(message);
+
+                if (!result.qdrantAvailable) {
+                    indexedPostsInfo.text(
+                        await tx("admin-migration-qdrant-unavailable")
+                    );
+                } else if (!result.collectionExists) {
+                    indexedPostsInfo.text(
+                        await tx("admin-migration-no-collection")
+                    );
+                } else if (Number.isSafeInteger(result.indexedPosts)) {
+                    indexedPostsInfo.text(
+                        `${await tx("admin-reindex-indexed")}: ` +
+                        result.indexedPosts.toLocaleString()
+                    );
+                } else {
+                    indexedPostsInfo.text(
+                        await tx("admin-migration-status-error")
+                    );
+                }
+
                 updateActionButtons();
+            }
+
+            function scheduleMigrationInfoPoll() {
+                if (migrationInfoPollTimer) {
+                    clearTimeout(migrationInfoPollTimer);
+                }
+
+                migrationInfoPollTimer = setTimeout(
+                    refreshMigrationInfo,
+                    15000
+                );
             }
 
             function refreshMigrationInfo() {
@@ -563,11 +596,16 @@ define(
                                 error.message ||
                                 await tx("admin-migration-status-error")
                             );
+                            indexedPostsInfo.text(
+                                await tx("admin-migration-status-error")
+                            );
                             updateActionButtons();
+                            scheduleMigrationInfoPoll();
                             return;
                         }
 
                         await renderMigrationInfo(result);
+                        scheduleMigrationInfoPoll();
                     }
                 );
             }

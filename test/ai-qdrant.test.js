@@ -17,6 +17,7 @@ function loadQdrant(options = {}) {
         collectionExists: [],
         createCollection: [],
         getCollection: [],
+        count: [],
         upsert: [],
         query: [],
         delete: [],
@@ -38,6 +39,9 @@ function loadQdrant(options = {}) {
         },
         queryResult: {
             points: [{ id: "point-1", score: 0.9 }]
+        },
+        countResult: {
+            count: 42
         },
         ...options.behavior
     };
@@ -76,6 +80,16 @@ function loadQdrant(options = {}) {
             }
 
             return behavior.collectionInfo;
+        }
+
+        async count(collection, params) {
+            calls.count.push({ collection, params });
+
+            if (behavior.countError) {
+                throw behavior.countError;
+            }
+
+            return behavior.countResult;
         }
 
         async upsert(collection, params) {
@@ -194,6 +208,51 @@ describe("AI Qdrant client", () => {
             );
 
             assert.equal(calls.constructors.length, 0);
+        });
+    });
+
+    describe("countPosts()", () => {
+        it("counts only post points using an exact filtered count", async () => {
+            const { Qdrant, calls } = loadQdrant();
+
+            const result = await Qdrant.countPosts("nodebb_knowledge");
+
+            assert.equal(result, 42);
+            assert.deepEqual(calls.count, [{
+                collection: "nodebb_knowledge",
+                params: {
+                    exact: true,
+                    filter: {
+                        must: [{
+                            key: "type",
+                            match: { value: "post" }
+                        }]
+                    }
+                }
+            }]);
+        });
+
+        it("returns null when the collection does not exist", async () => {
+            const { Qdrant, calls } = loadQdrant({
+                behavior: { exists: false }
+            });
+
+            const result = await Qdrant.countPosts("missing_collection");
+
+            assert.equal(result, null);
+            assert.equal(calls.count.length, 0);
+        });
+
+        it("propagates Qdrant count errors", async () => {
+            const error = new Error("count failed");
+            const { Qdrant } = loadQdrant({
+                behavior: { countError: error }
+            });
+
+            await assert.rejects(
+                Qdrant.countPosts("nodebb_knowledge"),
+                err => err === error
+            );
         });
     });
 

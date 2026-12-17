@@ -84,6 +84,14 @@ function loadMigration(overrides = {}) {
     };
 
     const Qdrant = {
+        countPosts: async collection => {
+            if (overrides.countPosts) {
+                return overrides.countPosts(collection);
+            }
+
+            return 2;
+        },
+
         getCollectionInfo: async collection => {
             if (overrides.getCollectionInfo) {
                 return overrides.getCollectionInfo(collection);
@@ -178,6 +186,40 @@ async function withoutConsoleErrors(callback) {
 }
 
 describe("Embedding dimension migration", () => {
+    it("includes the indexed post count in migration info", async () => {
+        const { Migration } = loadMigration();
+        const result = await Migration.getInfo();
+
+        assert.equal(result.qdrantAvailable, true);
+        assert.equal(result.collectionExists, true);
+        assert.equal(result.indexedPosts, 2);
+    });
+
+    it("keeps indexed post count null when the collection is missing", async () => {
+        const { Migration } = loadMigration({
+            getCollectionInfo: async () => null
+        });
+        const result = await Migration.getInfo();
+
+        assert.equal(result.qdrantAvailable, true);
+        assert.equal(result.collectionExists, false);
+        assert.equal(result.indexedPosts, null);
+    });
+
+    it("keeps indexed post count null when Qdrant count fails", async () => {
+        const { Migration } = loadMigration({
+            countPosts: async () => {
+                throw new Error("count failed");
+            }
+        });
+        const result = await Migration.getInfo();
+
+        assert.equal(result.qdrantAvailable, true);
+        assert.equal(result.collectionExists, true);
+        assert.equal(result.indexedPosts, null);
+        assert.equal(result.warning, "count failed");
+    });
+
     it("creates a new collection, indexes the snapshot, switches settings and deletes the old collection", async () => {
         const { Migration, calls, settings } = loadMigration();
 
