@@ -1,10 +1,25 @@
 "use strict";
 
 const OpenAI = require("openai");
+const { Agent, fetch: undiciFetch } = require("undici");
 const Validation = require("../config/validation");
 
 const MAX_API_KEY_LENGTH = 4096;
 const TEST_INPUT = "NodeBB Integration embeddings connection test";
+
+// Reuse agents for clients sharing the same configured timeout.
+const agents = new Map();
+
+function getAgent(timeout) {
+    if (!agents.has(timeout)) {
+        agents.set(timeout, new Agent({
+            headersTimeout: timeout,
+            bodyTimeout: timeout
+        }));
+    }
+
+    return agents.get(timeout);
+}
 
 function normalizeConnection(options = {}) {
     const baseURL = Validation.validateHttpUrl(
@@ -33,12 +48,17 @@ function normalizeConnection(options = {}) {
 
 function createClient(options = {}) {
     const connection = normalizeConnection(options);
+    const agent = getAgent(connection.timeout);
 
     return new OpenAI({
         apiKey: connection.apiKey || "not-needed",
         baseURL: connection.baseURL,
         timeout: connection.timeout,
-        maxRetries: 2
+        maxRetries: 0,
+        fetch: (url, init = {}) => undiciFetch(url, {
+            ...init,
+            dispatcher: agent
+        })
     });
 }
 

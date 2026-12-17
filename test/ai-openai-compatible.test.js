@@ -11,7 +11,9 @@ function loadOpenAI(options = {}) {
     const calls = {
         clients: [],
         modelLists: 0,
-        embeddings: []
+        embeddings: [],
+        agents: [],
+        fetches: []
     };
 
     class FakeOpenAI {
@@ -59,9 +61,27 @@ function loadOpenAI(options = {}) {
         }
     }
 
+    class FakeAgent {
+        constructor(options) {
+            this.options = options;
+            calls.agents.push(this);
+        }
+    }
+
+    const undiciStub = {
+        Agent: FakeAgent,
+        fetch: async (url, init = {}) => {
+            calls.fetches.push({ url, init });
+            return { ok: true };
+        }
+    };
+
     const OpenAICompatible = proxyquire(
         "../src/ai/openai-compatible",
-        { openai: FakeOpenAI }
+        {
+            openai: FakeOpenAI,
+            undici: undiciStub
+        }
     );
 
     return { OpenAICompatible, calls };
@@ -85,12 +105,50 @@ describe("Shared OpenAI-compatible client", () => {
         }));
 
         assert.equal(calls.clients.length, 1);
-        assert.deepEqual(calls.clients[0], {
-            apiKey: API_KEY,
-            baseURL: BASE_URL,
-            timeout: 45000,
-            maxRetries: 2
+        assert.equal(calls.clients.length, 1);
+        assert.equal(calls.clients[0].apiKey, API_KEY);
+        assert.equal(calls.clients[0].baseURL, BASE_URL);
+        assert.equal(calls.clients[0].timeout, 45000);
+        assert.equal(calls.clients[0].maxRetries, 0);
+        assert.equal(typeof calls.clients[0].fetch, "function");
+        assert.equal(calls.agents.length, 1);
+        assert.deepEqual(calls.agents[0].options, {
+            headersTimeout: 45000,
+            bodyTimeout: 45000
         });
+    });
+
+    it("passes the configured Agent to Undici fetch", async () => {
+        const { OpenAICompatible, calls } = loadOpenAI();
+
+        const client = OpenAICompatible.createClient(connection());
+
+        await calls.clients[0].fetch("http://example.test/v1/models", {
+            method: "GET"
+        });
+
+        assert.equal(calls.fetches.length, 1);
+        assert.equal(
+            calls.fetches[0].init.dispatcher,
+            calls.agents[0]
+        );
+        assert.equal(calls.fetches[0].init.method, "GET");
+    });
+
+    it("uses separate Agents for different configured timeouts", () => {
+        const { OpenAICompatible, calls } = loadOpenAI();
+
+        OpenAICompatible.createClient(connection({ timeout: 60000 }));
+        OpenAICompatible.createClient(connection({ timeout: 120000 }));
+
+        assert.equal(calls.agents.length, 2);
+        assert.deepEqual(
+            calls.agents.map(agent => agent.options),
+            [
+                { headersTimeout: 60000, bodyTimeout: 60000 },
+                { headersTimeout: 120000, bodyTimeout: 120000 }
+            ]
+        );
     });
 
     it("uses a placeholder API key for endpoints without authentication", () => {
