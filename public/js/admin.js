@@ -36,8 +36,13 @@ define(
                     const field = $(this);
                     const name = field.attr("name");
 
-                    if (field.is("select[multiple]")) {
-                        values[name] = field.val() || [];
+                    if (name === "excludedCategories") {
+                        values[name] = form
+                            .find('input[name="excludedCategories"]:checked')
+                            .map(function () {
+                                return this.value;
+                            })
+                            .get();
                     } else if (field.is(":checkbox")) {
                         values[name] = field.is(":checked");
                     } else if (field.attr("type") === "number") {
@@ -425,36 +430,36 @@ define(
                 $("#startSinglePostIndex").prop("disabled", operationRunning);
             }
 
-            const excludedCategoriesSelect =
-                form.find('[name="excludedCategories"]');
+            const excludedCategoriesInputs =
+                form.find('input[name="excludedCategories"]');
             const excludedCategoryIndicators =
                 $("#excluded-category-indicators");
 
             function renderExcludedCategoryIndicators() {
                 excludedCategoryIndicators.empty();
 
-                excludedCategoriesSelect.find("option:selected").each(function () {
+                excludedCategoriesInputs.filter(":checked").each(function () {
+                    const input = $(this);
+                    const label = form.find(
+                        `label[for="${input.attr("id")}"]`
+                    ).text().trim();
+
                     const chip = $("<span>", {
                         class: "badge bg-light text-dark border d-inline-flex align-items-center gap-1"
                     });
 
-                    chip.append(
-                        $("<span>").text($(this).text().trim())
-                    );
-
-                    chip.append(
-                        $("<span>", {
-                            class: "text-danger fw-bold",
-                            text: "×",
-                            "aria-label": "excluded"
-                        })
-                    );
+                    chip.append($("<span>").text(label));
+                    chip.append($("<span>", {
+                        class: "text-danger fw-bold",
+                        text: "×",
+                        "aria-label": "excluded"
+                    }));
 
                     excludedCategoryIndicators.append(chip);
                 });
             }
 
-            excludedCategoriesSelect.on(
+            excludedCategoriesInputs.on(
                 "change",
                 renderExcludedCategoryIndicators
             );

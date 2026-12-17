@@ -214,18 +214,26 @@
 
         <div class="mb-3">
             <label class="form-label">{{tx("integration:admin-excluded-categories")}}</label>
-            <select
-                class="form-select"
-                name="excludedCategories"
-                multiple
-                size="10"
-            >
+            <div id="excluded-categories-list"
+                class="border rounded p-3"
+                style="max-height: 300px; overflow-y: auto">
                 <!-- BEGIN categories -->
-                <option value="{categories.cid}" <!-- IF categories.selected -->selected<!-- ENDIF categories.selected -->>
-                    {categories.name}
-                </option>
+                <div class="form-check">
+                    <input
+                        class="form-check-input"
+                        type="checkbox"
+                        name="excludedCategories"
+                        id="excluded-category-{categories.cid}"
+                        value="{categories.cid}"
+                        <!-- IF categories.selected -->checked<!-- ENDIF categories.selected -->
+                    />
+                    <label class="form-check-label"
+                        for="excluded-category-{categories.cid}">
+                        {categories.name}
+                    </label>
+                </div>
                 <!-- END categories -->
-            </select>
+            </div>
             <div class="form-text">
                 {{tx("integration:admin-excluded-help")}}
             </div>

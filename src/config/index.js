@@ -242,7 +242,10 @@ async function set(values = {}) {
         }
     }
 
-    await getMeta().settings.set(SETTINGS_KEY, normalized);
+    await getMeta().settings.set(SETTINGS_KEY, {
+        ...normalized,
+        excludedCategories: normalized.excludedCategories.map(String)
+    });
 
     return normalized;
 }

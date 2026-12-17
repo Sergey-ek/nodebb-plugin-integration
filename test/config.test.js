@@ -18,7 +18,19 @@ const fakeMeta = {
         async set(key, value) {
             assert.strictEqual(key, "nodebb-plugin-integration");
             settingsSetCalls += 1;
+
+            // Persist settings before simulating NodeBB Settings.set()
+            // mutating its input object when handling numeric arrays.
             storedSettings = JSON.parse(JSON.stringify(value));
+
+            for (const [setting, settingValue] of Object.entries(value)) {
+                if (
+                    Array.isArray(settingValue) &&
+                    typeof settingValue[0] !== "string"
+                ) {
+                    delete value[setting];
+                }
+            }
         }
     }
 };
@@ -133,6 +145,21 @@ describe("Configuration module", function () {
 
             assert.strictEqual(settings.authMode, "legacy");
             assert.strictEqual(settings.mcpBearerToken, oldToken);
+        });
+    });
+
+    describe("excluded categories", function () {
+        it("stores category IDs as strings and restores them as numbers", async function () {
+            const saved = await Config.set({
+                excludedCategories: ["7", "6", "1"]
+            });
+
+            assert.deepStrictEqual(saved.excludedCategories, [7, 6, 1]);
+            assert.deepStrictEqual(storedSettings.excludedCategories, ["7", "6", "1"]);
+
+            const reloaded = await Config.get();
+
+            assert.deepStrictEqual(reloaded.excludedCategories, [7, 6, 1]);
         });
     });
 
