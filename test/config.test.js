@@ -3,16 +3,21 @@
 const assert = require("assert");
 
 let storedSettings = null;
+let settingsSetCalls = 0;
+let overrideReadback = null;
 
 const fakeMeta = {
     settings: {
         async get(key) {
             assert.strictEqual(key, "nodebb-plugin-integration");
-            return storedSettings;
+            return overrideReadback
+                ? overrideReadback(storedSettings)
+                : storedSettings;
         },
 
         async set(key, value) {
             assert.strictEqual(key, "nodebb-plugin-integration");
+            settingsSetCalls += 1;
             storedSettings = JSON.parse(JSON.stringify(value));
         }
     }
@@ -30,6 +35,8 @@ const Config = require("../src/config");
 describe("Configuration module", function () {
     beforeEach(function () {
         storedSettings = null;
+        settingsSetCalls = 0;
+        overrideReadback = null;
     });
 
     describe("installation and auth mode migration", function () {
@@ -262,6 +269,48 @@ describe("Configuration module", function () {
                 }),
                 /Embeddings dimensions must be a positive safe integer/
             );
+        });
+
+        it("rejects a migration commit when saved settings do not persist", async function () {
+            storedSettings = {
+                authMode: "oauth",
+                mcpBearerToken: "a".repeat(43),
+                internalApiToken: "b".repeat(96),
+                aiApiToken: "c".repeat(64),
+                collection: "existing_collection",
+                embeddingDimensions: 768
+            };
+
+            overrideReadback = async () => ({
+                ...storedSettings,
+                collection: "existing_collection",
+                embeddingDimensions: 768
+            });
+
+            await assert.rejects(
+                Config.commitEmbeddingMigration({
+                    collection: "migrated_collection",
+                    dimensions: 1024
+                }),
+                /Failed to verify active embedding configuration/
+            );
+        });
+
+        it("does not rewrite settings only because obsolete keys are present", async function () {
+            storedSettings = {
+                authMode: "oauth",
+                mcpBearerToken: "a".repeat(43),
+                internalApiToken: "b".repeat(96),
+                aiApiToken: "c".repeat(64),
+                obsoleteSetting: "legacy-value"
+            };
+
+            const settings = await Config.get();
+
+            assert.strictEqual(settings.authMode, "oauth");
+            assert.strictEqual(settings.obsoleteSetting, "legacy-value");
+            assert.strictEqual(storedSettings.obsoleteSetting, "legacy-value");
+            assert.strictEqual(settingsSetCalls, 0);
         });
     });
 

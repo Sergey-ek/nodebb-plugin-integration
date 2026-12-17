@@ -87,15 +87,6 @@ async function get() {
 
     const settings = Validation.normalize(raw, DEFAULTS);
 
-    // Persist normalized settings when obsolete or unknown keys are present.
-    if (
-        Object.keys(raw).some(
-            key => !Object.prototype.hasOwnProperty.call(settings, key)
-        )
-    ) {
-        shouldSave = true;
-    }
-
     if (!settings.mcpBearerToken) {
         settings.mcpBearerToken = crypto.randomBytes(32).toString("base64url");
         shouldSave = true;
@@ -282,9 +273,31 @@ async function commitEmbeddingMigration(values = {}) {
     };
 
     const normalized = Validation.normalize(next, DEFAULTS);
-    await getMeta().settings.set(SETTINGS_KEY, normalized);
+    const meta = getMeta();
 
-    return normalized;
+    await meta.settings.set(SETTINGS_KEY, normalized);
+
+    // Verify that the active collection and dimensions were actually persisted.
+    const persisted = await meta.settings.get(SETTINGS_KEY);
+    const verified = Validation.normalize(
+        persisted && typeof persisted === "object" && !Array.isArray(persisted)
+            ? persisted
+            : {},
+        DEFAULTS
+    );
+
+    if (
+        verified.collection !== collection ||
+        verified.embeddingDimensions !== dimensions
+    ) {
+        throw new Error(
+            "Failed to verify active embedding configuration after saving: " +
+            `expected ${collection} (${dimensions}), got ` +
+            `${verified.collection} (${verified.embeddingDimensions})`
+        );
+    }
+
+    return verified;
 }
 
 async function info() {
