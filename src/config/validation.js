@@ -66,6 +66,16 @@ function validateLlmTimeout(value) {
     return timeout;
 }
 
+function validateEmbeddingTimeout(value) {
+    const timeout = Number(value);
+
+    if (!Number.isSafeInteger(timeout) || timeout < 1000 || timeout > 3600000) {
+        throw new Error("Embeddings timeout must be between 1000 and 3600000 milliseconds");
+    }
+
+    return timeout;
+}
+
 function validateEmbeddingDimensions(value) {
     const dimensions = Number(value);
 
@@ -278,7 +288,7 @@ function normalize(values = {}, defaults) {
             : defaults.embeddingSendDimensions;
 
     try {
-        result.embeddingTimeout = validateLlmTimeout(result.embeddingTimeout);
+        result.embeddingTimeout = validateEmbeddingTimeout(result.embeddingTimeout);
     } catch {
         result.embeddingTimeout = defaults.embeddingTimeout;
     }
@@ -357,6 +367,7 @@ module.exports = {
     validateQdrantUrl,
     validateNodebbUrl,
     validateLlmTimeout,
+    validateEmbeddingTimeout,
     validateEmbeddingDimensions,
     validateBootstrapRetries,
     validateAiApiToken,

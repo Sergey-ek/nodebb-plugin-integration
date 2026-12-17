@@ -119,6 +119,25 @@ function registerSocketHandlers() {
         return Reindex.getStatus();
     };
 
+    SocketPlugins.integration.startSinglePostIndex = async function (socket, data = {}) {
+        await SocketAdmin.before(socket, "admin.settings.set");
+
+        const SinglePost = require("./src/ai/single-post");
+        const settings = await Config.get();
+
+        return SinglePost.start({
+            pid: data.pid,
+            timeout: settings.embeddingTimeout
+        });
+    };
+
+    SocketPlugins.integration.getSinglePostIndexStatus = async function (socket) {
+        await SocketAdmin.before(socket, "admin.settings.set");
+
+        const SinglePost = require("./src/ai/single-post");
+        return SinglePost.getStatus();
+    };
+
     SocketPlugins.integration.startEmbeddingBootstrap = async function (socket) {
         await SocketAdmin.before(socket, "admin.settings.set");
 

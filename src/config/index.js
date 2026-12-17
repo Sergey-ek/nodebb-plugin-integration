@@ -182,7 +182,7 @@ async function set(values = {}) {
     }
 
     if (Object.prototype.hasOwnProperty.call(values, "embeddingTimeout")) {
-        next.embeddingTimeout = Validation.validateLlmTimeout(values.embeddingTimeout);
+        next.embeddingTimeout = Validation.validateEmbeddingTimeout(values.embeddingTimeout);
     }
 
     if (Object.prototype.hasOwnProperty.call(values, "embeddingTargetDimensions")) {

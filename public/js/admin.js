@@ -392,11 +392,12 @@ define(
             let reindexRunning = false;
             let migrationRunning = false;
             let bootstrapRunning = false;
+            let singlePostRunning = false;
             let qdrantAvailable = false;
 
             function updateActionButtons() {
                 const operationRunning =
-                    reindexRunning || migrationRunning || bootstrapRunning;
+                    reindexRunning || migrationRunning || bootstrapRunning || singlePostRunning;
 
                 reindexButton.prop("disabled", operationRunning);
                 migrationButton.prop(
@@ -407,6 +408,7 @@ define(
                     "disabled",
                     !qdrantAvailable || operationRunning
                 );
+                $("#startSinglePostIndex").prop("disabled", operationRunning);
             }
 
             async function renderReindexStatus(result) {
@@ -896,6 +898,101 @@ define(
                 );
             }
 
+            const singlePostButton = $("#startSinglePostIndex");
+            const singlePostPid = $("#singlePostPid");
+            const singlePostStatus = $("#single-post-index-status");
+            let singlePostPollTimer = null;
+
+            async function renderSinglePostStatus(result) {
+                if (!result) {
+                    return;
+                }
+
+                singlePostRunning = result.status === "running";
+                updateActionButtons();
+
+                const lines = [];
+                if (result.status === "running") {
+                    lines.push(`${await tx("admin-single-post-running")} — PID ${result.pid}, stage: ${result.stage || "starting"}`);
+                } else if (result.status === "completed") {
+                    lines.push(`${await tx("admin-single-post-completed")} — PID ${result.pid}`);
+                } else if (result.status === "skipped") {
+                    lines.push(`${await tx("admin-single-post-skipped")} — PID ${result.pid}: ${result.message || ""}`);
+                } else if (result.status === "failed") {
+                    lines.push(`${await tx("admin-single-post-failed")} — PID ${result.pid}`);
+                }
+
+                if (result.message && result.status !== "skipped") {
+                    lines.push(result.message);
+                }
+                if (result.error) {
+                    lines.push(`${await tx("admin-single-post-error")}: ${result.error}`);
+                }
+                if (result.errorDetails) {
+                    const d = result.errorDetails;
+                    lines.push([
+                        d.stage ? `Stage: ${d.stage}` : null,
+                        d.originalMessage ? `Details: ${d.originalMessage}` : null,
+                        d.causeMessage && d.causeMessage !== d.originalMessage
+                            ? `Cause: ${d.causeMessage}` : null
+                    ].filter(Boolean).join(" · "));
+                }
+                if (Number.isFinite(result.durationMs)) {
+                    lines.push(`Duration: ${result.durationMs} ms`);
+                }
+                singlePostStatus.text(lines.join("\n"));
+            }
+
+            function scheduleSinglePostPoll() {
+                if (singlePostPollTimer) {
+                    clearTimeout(singlePostPollTimer);
+                }
+                singlePostPollTimer = setTimeout(refreshSinglePostStatus, 1200);
+            }
+
+            function refreshSinglePostStatus() {
+                socket.emit("plugins.integration.getSinglePostIndexStatus", {},
+                    async function (error, result) {
+                        if (error) {
+                            singlePostStatus.text(error.message || await tx("admin-single-post-status-error"));
+                            return;
+                        }
+                        await renderSinglePostStatus(result);
+                        if (result && result.status === "running") {
+                            scheduleSinglePostPoll();
+                        }
+                    }
+                );
+            }
+
+            singlePostButton.on("click", async function () {
+                const pid = Number(singlePostPid.val());
+                if (!Number.isSafeInteger(pid) || pid <= 0) {
+                    singlePostStatus.text(await tx("admin-single-post-invalid-pid"));
+                    return;
+                }
+                if (singlePostRunning || reindexRunning || migrationRunning || bootstrapRunning) {
+                    return;
+                }
+                singlePostButton.prop("disabled", true);
+                singlePostStatus.text(await tx("admin-single-post-starting"));
+
+                socket.emit("plugins.integration.startSinglePostIndex", { pid },
+                    async function (error, result) {
+                        if (error) {
+                            singlePostRunning = false;
+                            updateActionButtons();
+                            singlePostStatus.text(error.message || await tx("admin-single-post-start-error"));
+                            return;
+                        }
+                        await renderSinglePostStatus(result);
+                        if (result && result.status === "running") {
+                            scheduleSinglePostPoll();
+                        }
+                    }
+                );
+            });
+
             bootstrapButton.on("click", async function () {
                 if (
                     bootstrapRunning ||
@@ -940,6 +1037,7 @@ define(
             refreshMigrationStatus();
             refreshReindexStatus();
             refreshBootstrapStatus();
+            refreshSinglePostStatus();
         };
 
         return ACP;

@@ -42,7 +42,7 @@ function normalizeConnection(options = {}) {
     return {
         baseURL,
         apiKey: apiKey.trim(),
-        timeout: Validation.validateLlmTimeout(options.timeout)
+        timeout: Validation.validateEmbeddingTimeout(options.timeout)
     };
 }
 

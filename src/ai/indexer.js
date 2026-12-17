@@ -67,6 +67,10 @@ function normalizeOptions(options = {}) {
         result.track = options.track !== false;
     }
 
+    if (options.timeout !== undefined) {
+        result.timeout = require("../config/validation").validateEmbeddingTimeout(options.timeout);
+    }
+
     if (options.onStage !== undefined) {
         if (typeof options.onStage !== "function") {
             throw new TypeError("Indexer onStage must be a function");
@@ -353,9 +357,10 @@ async function indexPostUnlocked(pid, options = {}) {
         "embeddings",
         () => Embeddings.create(
             text,
-            options.dimensions !== undefined
-                ? { dimensions }
-                : {}
+            {
+                ...(options.dimensions !== undefined ? { dimensions } : {}),
+                ...(options.timeout !== undefined ? { timeout: options.timeout } : {})
+            }
         ),
         options.onStage
     );

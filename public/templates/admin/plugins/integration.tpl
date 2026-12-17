@@ -162,7 +162,7 @@
         <div class="mb-3">
             <label class="form-label">{{tx("integration:admin-embedding-timeout")}}</label>
             <input class="form-control" type="number" name="embeddingTimeout"
-                value="{settings.embeddingTimeout}" min="1000" max="600000" />
+                value="{settings.embeddingTimeout}" min="1000" max="3600000" />
         </div>
 
         <hr />
@@ -242,6 +242,25 @@
                 role="status"
                 aria-live="polite"
             ></div>
+        </div>
+
+        <hr />
+
+        <h3>{{tx("integration:admin-single-post-title")}}</h3>
+        <div class="mb-3">
+            <label class="form-label" for="singlePostPid">
+                {{tx("integration:admin-single-post-pid")}}
+            </label>
+            <div class="input-group">
+                <input class="form-control" type="number" id="singlePostPid"
+                    min="1" step="1" inputmode="numeric" />
+                <button class="btn btn-primary" type="button" id="startSinglePostIndex">
+                    {{tx("integration:admin-single-post-start")}}
+                </button>
+            </div>
+            <div class="form-text">{{tx("integration:admin-single-post-help")}}</div>
+            <div class="small mt-2" id="single-post-index-status"
+                role="status" aria-live="polite"></div>
         </div>
 
         <hr />

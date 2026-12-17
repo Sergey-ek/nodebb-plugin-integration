@@ -131,5 +131,18 @@
     "admin-migration-replayed": "Синхронизировано изменений",
     "admin-migration-active": "Активная коллекция Qdrant",
     "admin-migration-qdrant-unavailable": "Qdrant недоступен. Показана сохранённая размерность; перед миграцией проверьте подключение.",
-    "admin-migration-no-collection": "Коллекция Qdrant не существует. В качестве текущей используется сохранённая размерность."
+    "admin-migration-no-collection": "Коллекция Qdrant не существует. В качестве текущей используется сохранённая размерность.",
+    "admin-single-post-title": "Индексация одного сообщения",
+    "admin-single-post-pid": "ID сообщения (PID)",
+    "admin-single-post-start": "Индексировать сообщение",
+    "admin-single-post-help": "Создаёт embedding сообщения и записывает или обновляет его точку в активной коллекции Qdrant. Повторный запуск с тем же PID обновляет ту же точку. Используется настроенный тайм-аут Embeddings.",
+    "admin-single-post-starting": "Запуск индексации одного сообщения...",
+    "admin-single-post-running": "Выполняется индексация",
+    "admin-single-post-completed": "Сообщение проиндексировано и сохранено в Qdrant",
+    "admin-single-post-skipped": "Сообщение не было проиндексировано",
+    "admin-single-post-failed": "Ошибка индексации сообщения",
+    "admin-single-post-error": "Ошибка",
+    "admin-single-post-status-error": "Не удалось получить состояние индексации сообщения",
+    "admin-single-post-start-error": "Не удалось запустить индексацию сообщения",
+    "admin-single-post-invalid-pid": "Введите корректный положительный PID"
 }

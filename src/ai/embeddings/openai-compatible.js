@@ -6,22 +6,23 @@ const Config = require("../../config");
 let client = null;
 let clientFingerprint = null;
 
-function fingerprint(settings) {
+function fingerprint(settings, timeout) {
     return JSON.stringify([
         settings.embeddingBaseUrl,
         settings.embeddingApiKey,
-        settings.embeddingTimeout
+        timeout
     ]);
 }
 
-async function getClient() {
+async function getClient(timeoutOverride) {
     const settings = await Config.get();
+    const timeout = timeoutOverride ?? settings.embeddingTimeout;
 
     if (!settings.embeddingBaseUrl) {
         throw new Error("Embeddings Base URL is not configured");
     }
 
-    const key = fingerprint(settings);
+    const key = fingerprint(settings, timeout);
 
     if (client && clientFingerprint === key) {
         return { client, settings };
@@ -30,7 +31,7 @@ async function getClient() {
     client = OpenAICompatible.createClient({
         baseURL: settings.embeddingBaseUrl,
         apiKey: settings.embeddingApiKey,
-        timeout: settings.embeddingTimeout
+        timeout
     });
 
     clientFingerprint = key;
@@ -47,7 +48,7 @@ async function createEmbedding(input, options = {}) {
         throw new TypeError("Embedding options must be an object");
     }
 
-    const { client, settings } = await getClient();
+    const { client, settings } = await getClient(options.timeout);
 
     const model = options.model ?? settings.embeddingModel;
     const dimensions = options.dimensions ?? settings.embeddingDimensions;

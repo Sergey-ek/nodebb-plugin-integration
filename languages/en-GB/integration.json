@@ -152,5 +152,18 @@
     "admin-migration-replayed": "Changes synchronized",
     "admin-migration-active": "Active Qdrant collection",
     "admin-migration-qdrant-unavailable": "Qdrant is unavailable. Showing the saved dimension; verify the connection before migration.",
-    "admin-migration-no-collection": "The Qdrant collection does not exist. The saved dimension will be used as the current value."
+    "admin-migration-no-collection": "The Qdrant collection does not exist. The saved dimension will be used as the current value.",
+    "admin-single-post-title": "Index one post",
+    "admin-single-post-pid": "Post ID (PID)",
+    "admin-single-post-start": "Index post",
+    "admin-single-post-help": "Generates an embedding for this post and upserts its point in the active Qdrant collection. Repeating the same PID updates the same point. Uses the configured Embeddings timeout.",
+    "admin-single-post-starting": "Starting single-post indexing...",
+    "admin-single-post-running": "Indexing in progress",
+    "admin-single-post-completed": "Post indexed and saved to Qdrant",
+    "admin-single-post-skipped": "Post was not indexed",
+    "admin-single-post-failed": "Post indexing failed",
+    "admin-single-post-error": "Error",
+    "admin-single-post-status-error": "Could not retrieve single-post indexing status",
+    "admin-single-post-start-error": "Could not start single-post indexing",
+    "admin-single-post-invalid-pid": "Enter a valid positive PID"
 }
