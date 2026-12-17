@@ -152,6 +152,20 @@ function registerSocketHandlers() {
         return Bootstrap.getStatus();
     };
 
+    SocketPlugins.integration.startMetadataRefresh = async function (socket) {
+        await SocketAdmin.before(socket, "admin.settings.set");
+
+        const MetadataRefresh = require("./src/ai/metadata-refresh");
+        return MetadataRefresh.start();
+    };
+
+    SocketPlugins.integration.getMetadataRefreshStatus = async function (socket) {
+        await SocketAdmin.before(socket, "admin.settings.set");
+
+        const MetadataRefresh = require("./src/ai/metadata-refresh");
+        return MetadataRefresh.getStatus();
+    };
+
     SocketPlugins.integration.startEmbeddingMigration = async function (socket, data = {}) {
         await SocketAdmin.before(socket, "admin.settings.set");
 

@@ -386,20 +386,28 @@ define(
             const dimensionsField = form.find('[name="embeddingTargetDimensions"]');
             const bootstrapButton = $("#startEmbeddingBootstrap");
             const bootstrapStatus = $("#embedding-bootstrap-status");
+            const metadataRefreshButton = $("#startMetadataRefresh");
+            const metadataRefreshStatus = $("#metadata-refresh-status");
 
             let reindexPollTimer = null;
             let migrationPollTimer = null;
             let bootstrapPollTimer = null;
+            let metadataRefreshPollTimer = null;
             let migrationInfoPollTimer = null;
             let reindexRunning = false;
             let migrationRunning = false;
             let bootstrapRunning = false;
+            let metadataRefreshRunning = false;
             let singlePostRunning = false;
             let qdrantAvailable = false;
 
             function updateActionButtons() {
                 const operationRunning =
-                    reindexRunning || migrationRunning || bootstrapRunning || singlePostRunning;
+                    reindexRunning ||
+                    migrationRunning ||
+                    bootstrapRunning ||
+                    metadataRefreshRunning ||
+                    singlePostRunning;
 
                 reindexButton.prop("disabled", operationRunning);
                 migrationButton.prop(
@@ -410,8 +418,47 @@ define(
                     "disabled",
                     !qdrantAvailable || operationRunning
                 );
+                metadataRefreshButton.prop(
+                    "disabled",
+                    !qdrantAvailable || operationRunning
+                );
                 $("#startSinglePostIndex").prop("disabled", operationRunning);
             }
+
+            const excludedCategoriesSelect =
+                form.find('[name="excludedCategories"]');
+            const excludedCategoryIndicators =
+                $("#excluded-category-indicators");
+
+            function renderExcludedCategoryIndicators() {
+                excludedCategoryIndicators.empty();
+
+                excludedCategoriesSelect.find("option:selected").each(function () {
+                    const chip = $("<span>", {
+                        class: "badge bg-light text-dark border d-inline-flex align-items-center gap-1"
+                    });
+
+                    chip.append(
+                        $("<span>").text($(this).text().trim())
+                    );
+
+                    chip.append(
+                        $("<span>", {
+                            class: "text-danger fw-bold",
+                            text: "×",
+                            "aria-label": "excluded"
+                        })
+                    );
+
+                    excludedCategoryIndicators.append(chip);
+                });
+            }
+
+            excludedCategoriesSelect.on(
+                "change",
+                renderExcludedCategoryIndicators
+            );
+            renderExcludedCategoryIndicators();
 
             async function renderReindexStatus(result) {
                 if (!result) {
@@ -936,6 +983,124 @@ define(
                 );
             }
 
+            async function renderMetadataRefreshStatus(result) {
+                if (!result) {
+                    return;
+                }
+
+                metadataRefreshRunning = result.status === "running";
+                updateActionButtons();
+
+                const lines = [];
+
+                if (result.status === "running") {
+                    lines.push(await tx("admin-metadata-refresh-running"));
+                } else if (result.status === "completed") {
+                    lines.push(await tx("admin-metadata-refresh-completed"));
+                } else if (result.status === "completed_with_errors") {
+                    lines.push(await tx("admin-metadata-refresh-completed-errors"));
+                } else if (result.status === "failed") {
+                    lines.push(await tx("admin-metadata-refresh-failed"));
+                } else {
+                    lines.push(await tx("admin-metadata-refresh-idle"));
+                }
+
+                lines.push(
+                    `${await tx("admin-metadata-refresh-progress")}: ` +
+                    `${result.processed || 0} / ${result.total || 0}`
+                );
+                lines.push(
+                    `${await tx("admin-metadata-refresh-updated")}: ${result.updated || 0}`
+                );
+                lines.push(
+                    `${await tx("admin-metadata-refresh-skipped")}: ${result.skipped || 0}`
+                );
+                lines.push(
+                    `${await tx("admin-metadata-refresh-failed-count")}: ${result.failed || 0}`
+                );
+
+                if (result.currentPid) {
+                    lines.push(
+                        `${await tx("admin-metadata-refresh-current-post")}: ` +
+                        `PID ${result.currentPid} (${result.currentStage || "—"})`
+                    );
+                }
+
+                if (result.collection) {
+                    lines.push(
+                        `${await tx("admin-metadata-refresh-collection")}: ${result.collection}`
+                    );
+                }
+
+                if (result.lastError) {
+                    lines.push(result.lastError);
+                }
+
+                metadataRefreshStatus.empty().text(lines.join("\n"));
+
+                if (Array.isArray(result.errors) && result.errors.length) {
+                    metadataRefreshStatus.append(
+                        $("<div>", {
+                            class: "text-danger mt-2",
+                            text: await tx("admin-metadata-refresh-errors")
+                        })
+                    );
+
+                    result.errors.forEach(error => {
+                        const details = [
+                            error.pid ? `PID ${error.pid}` : null,
+                            error.stage || null,
+                            error.message || null
+                        ].filter(Boolean).join(" — ");
+
+                        metadataRefreshStatus.append(
+                            $("<div>", {
+                                class: "text-danger small",
+                                text: details
+                            })
+                        );
+                    });
+                }
+            }
+
+            function scheduleMetadataRefreshPoll() {
+                if (metadataRefreshPollTimer) {
+                    clearTimeout(metadataRefreshPollTimer);
+                }
+
+                metadataRefreshPollTimer = setTimeout(
+                    refreshMetadataRefreshStatus,
+                    1200
+                );
+            }
+
+            function refreshMetadataRefreshStatus() {
+                socket.emit(
+                    "plugins.integration.getMetadataRefreshStatus",
+                    {},
+                    async function (error, result) {
+                        if (error) {
+                            metadataRefreshStatus.text(
+                                error.message ||
+                                await tx("admin-metadata-refresh-status-error")
+                            );
+
+                            if (metadataRefreshRunning) {
+                                scheduleMetadataRefreshPoll();
+                            }
+
+                            return;
+                        }
+
+                        await renderMetadataRefreshStatus(result);
+
+                        if (result && result.status === "running") {
+                            scheduleMetadataRefreshPoll();
+                        }
+                    }
+                );
+            }
+
             const singlePostButton = $("#startSinglePostIndex");
             const singlePostPid = $("#singlePostPid");
             const singlePostStatus = $("#single-post-index-status");
@@ -1031,6 +1196,52 @@ define(
                 );
             });
 
+            metadataRefreshButton.on("click", async function () {
+                if (
+                    metadataRefreshRunning ||
+                    migrationRunning ||
+                    reindexRunning ||
+                    bootstrapRunning ||
+                    singlePostRunning ||
+                    !qdrantAvailable
+                ) {
+                    return;
+                }
+
+                if (!window.confirm(
+                    await tx("admin-metadata-refresh-confirm")
+                )) {
+                    return;
+                }
+
+                metadataRefreshButton.prop("disabled", true);
+                metadataRefreshStatus.text(
+                    await tx("admin-metadata-refresh-starting")
+                );
+
+                socket.emit(
+                    "plugins.integration.startMetadataRefresh",
+                    {},
+                    async function (error, result) {
+                        if (error) {
+                            metadataRefreshRunning = false;
+                            updateActionButtons();
+                            metadataRefreshStatus.text(
+                                error.message ||
+                                await tx("admin-metadata-refresh-start-error")
+                            );
+                            return;
+                        }
+
+                        await renderMetadataRefreshStatus(result);
+
+                        if (result && result.status === "running") {
+                            scheduleMetadataRefreshPoll();
+                        }
+                    }
+                );
+            });
+
             bootstrapButton.on("click", async function () {
                 if (
                     bootstrapRunning ||
@@ -1075,6 +1286,7 @@ define(
             refreshMigrationStatus();
             refreshReindexStatus();
             refreshBootstrapStatus();
+            refreshMetadataRefreshStatus();
             refreshSinglePostStatus();
         };
 

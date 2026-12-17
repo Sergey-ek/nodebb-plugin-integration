@@ -229,6 +229,11 @@
             <div class="form-text">
                 {{tx("integration:admin-excluded-help")}}
             </div>
+            <div
+                id="excluded-category-indicators"
+                class="d-flex flex-wrap gap-2 mt-2"
+                aria-live="polite"
+            ></div>
         </div>
 
         <div class="mb-3">
@@ -240,6 +245,28 @@
             </div>
             <div
                 id="full-reindex-status"
+                class="small mt-2"
+                role="status"
+                aria-live="polite"
+            ></div>
+        </div>
+
+        <hr />
+
+        <h3>{{tx("integration:admin-metadata-refresh-title")}}</h3>
+        <div class="mb-3">
+            <button
+                type="button"
+                class="btn btn-outline-primary"
+                id="startMetadataRefresh"
+            >
+                {{tx("integration:admin-metadata-refresh-start")}}
+            </button>
+            <div class="form-text">
+                {{tx("integration:admin-metadata-refresh-help")}}
+            </div>
+            <div
+                id="metadata-refresh-status"
                 class="small mt-2"
                 role="status"
                 aria-live="polite"

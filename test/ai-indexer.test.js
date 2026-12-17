@@ -14,7 +14,9 @@ function loadIndexer(overrides = {}) {
         embeddingOptions: [],
         ensureOptions: [],
         upsertOptions: [],
-        deleteOptions: []
+        deleteOptions: [],
+        metadataUpdates: [],
+        metadataOptions: []
     };
 
     const settings = {
@@ -69,6 +71,12 @@ function loadIndexer(overrides = {}) {
             },
             ensureCollection: async options => {
                 calls.ensureOptions.push(options);
+            },
+            overwritePayload: async (points, payload, options) => {
+                calls.metadataUpdates.push({ points, payload });
+                calls.metadataOptions.push(options);
+                calls.operations.push("metadata");
+                return true;
             },
             upsert: async (points, options) => {
                 calls.upserted.push(points);
@@ -225,6 +233,74 @@ describe("AI indexer", () => {
         assert.equal(point.payload.title, "Test topic title");
         assert.equal(point.payload.url, "/post/10");
         assert.deepEqual(point.vector, [0.1, 0.2, 0.3]);
+    });
+
+    it("refreshes the complete payload without reading content or creating embeddings", async () => {
+        const { Indexer, calls } = loadIndexer();
+
+        const result = await Indexer.updatePostMetadata(
+            10,
+            "existing-point",
+            { collection: "nodebb_knowledge" }
+        );
+
+        assert.deepEqual(result, {
+            updated: true,
+            skipped: false
+        });
+
+        assert.deepEqual(calls.metadataUpdates, [{
+            points: ["existing-point"],
+            payload: {
+                type: "post",
+                pid: 10,
+                tid: 20,
+                uid: 2,
+                cid: 3,
+                timestamp: 1700000000000,
+                title: "Test topic title",
+                url: "/post/10"
+            }
+        }]);
+
+        assert.equal(calls.contentReads, 0);
+        assert.equal(calls.embeddingOptions.length, 0);
+        assert.equal(calls.upserted.length, 0);
+        assert.equal(calls.deleted.length, 0);
+        assert.deepEqual(calls.metadataOptions[0], {
+            collection: "nodebb_knowledge"
+        });
+    });
+
+    it("refreshes metadata even when the category is excluded", async () => {
+        const { Indexer, calls, settings } = loadIndexer();
+        settings.excludedCategories = [3];
+
+        const result = await Indexer.updatePostMetadata(10, "existing-point");
+
+        assert.equal(result.updated, true);
+        assert.equal(calls.metadataUpdates.length, 1);
+        assert.equal(calls.deleted.length, 0);
+    });
+
+    it("preserves the Qdrant point when the post no longer exists", async () => {
+        const { Indexer, calls } = loadIndexer({
+            "../nodebb/posts": {
+                getPostMeta: async () => null
+            }
+        });
+
+        const result = await Indexer.updatePostMetadata(10, "existing-point");
+
+        assert.deepEqual(result, {
+            updated: false,
+            skipped: true,
+            reason: "post_missing_or_deleted"
+        });
+
+        assert.equal(calls.metadataUpdates.length, 0);
+        assert.equal(calls.deleted.length, 0);
+        assert.equal(calls.upserted.length, 0);
     });
 
     it("removes a post when its topic has no valid category", async () => {

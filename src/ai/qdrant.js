@@ -219,6 +219,35 @@ async function deletePoints(ids, options = {}) {
     });
 }
 
+async function overwritePayload(points, payload, options = {}) {
+    if (!Array.isArray(points) || points.length === 0) {
+        throw new TypeError("Qdrant point IDs must be a non-empty array");
+    }
+
+    if (
+        !payload ||
+        typeof payload !== "object" ||
+        Array.isArray(payload)
+    ) {
+        throw new TypeError("Qdrant payload must be an object");
+    }
+
+    const target = await resolveTarget(options);
+    const qdrant = await getClient();
+
+    if (!(await collectionExists(qdrant, target.collection))) {
+        return false;
+    }
+
+    await qdrant.overwritePayload(target.collection, {
+        wait: true,
+        points,
+        payload
+    });
+
+    return true;
+}
+
 async function deleteByFilter(filter, options = {}) {
     if (
         !filter ||
@@ -283,6 +312,7 @@ module.exports = {
     upsert,
     search,
     deletePoints,
+    overwritePayload,
     deleteByFilter,
     scrollPosts
 };

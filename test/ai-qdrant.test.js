@@ -21,6 +21,7 @@ function loadQdrant(options = {}) {
         upsert: [],
         query: [],
         delete: [],
+        overwritePayload: [],
         deleteCollection: [],
         scroll: []
     };
@@ -117,6 +118,16 @@ function loadQdrant(options = {}) {
 
             if (behavior.deleteError) {
                 throw behavior.deleteError;
+            }
+
+            return true;
+        }
+
+        async overwritePayload(collection, params) {
+            calls.overwritePayload.push({ collection, params });
+
+            if (behavior.overwritePayloadError) {
+                throw behavior.overwritePayloadError;
             }
 
             return true;
@@ -769,5 +780,69 @@ describe("AI Qdrant client", () => {
 
             assert.equal(calls.delete.length, 0);
         });
+    });
+});
+
+
+describe("Qdrant overwritePayload()", () => {
+    it("overwrites payload for existing points without touching vectors", async () => {
+        const { Qdrant, calls } = loadQdrant();
+        const payload = {
+            type: "post",
+            pid: 10,
+            tid: 20,
+            uid: 2,
+            cid: 3,
+            timestamp: 1700000000000,
+            title: "Updated title",
+            url: "/post/10"
+        };
+
+        const result = await Qdrant.overwritePayload(
+            ["point-1"],
+            payload,
+            { collection: "nodebb_knowledge" }
+        );
+
+        assert.equal(result, true);
+        assert.equal(calls.overwritePayload.length, 1);
+        assert.deepEqual(calls.overwritePayload[0], {
+            collection: "nodebb_knowledge",
+            params: {
+                wait: true,
+                points: ["point-1"],
+                payload
+            }
+        });
+        assert.equal(calls.upsert.length, 0);
+        assert.equal(calls.delete.length, 0);
+    });
+
+    it("rejects invalid point IDs and payloads", async () => {
+        const { Qdrant } = loadQdrant();
+
+        await assert.rejects(
+            Qdrant.overwritePayload([], {}),
+            /non-empty array/
+        );
+
+        await assert.rejects(
+            Qdrant.overwritePayload(["point-1"], []),
+            /must be an object/
+        );
+    });
+
+    it("does not overwrite payload when the collection is missing", async () => {
+        const { Qdrant, calls } = loadQdrant({
+            behavior: { exists: false }
+        });
+
+        const result = await Qdrant.overwritePayload(
+            ["point-1"],
+            { pid: 10 }
+        );
+
+        assert.equal(result, false);
+        assert.equal(calls.overwritePayload.length, 0);
     });
 });

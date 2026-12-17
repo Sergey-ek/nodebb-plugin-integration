@@ -431,6 +431,114 @@ async function indexPostUnlocked(pid, options = {}) {
     return true;
 }
 
+async function updatePostMetadata(pid, pointId, rawOptions = {}) {
+    pid = Number(pid);
+
+    if (!Number.isSafeInteger(pid) || pid <= 0) {
+        throw new TypeError("Invalid post ID");
+    }
+
+    if (
+        !(
+            (typeof pointId === "string" && pointId.length > 0) ||
+            (Number.isSafeInteger(pointId) && pointId >= 0)
+        )
+    ) {
+        throw new TypeError("Invalid Qdrant point ID");
+    }
+
+    const options = normalizeOptions(rawOptions);
+
+    return enqueuePostOperation(pid, async () => {
+        const skipped = reason => ({
+            updated: false,
+            skipped: true,
+            reason
+        });
+
+        const meta = await runStage(
+            pid,
+            "metadata_post",
+            () => Posts.getPostMeta(pid),
+            options.onStage
+        );
+
+        if (!meta || meta.deleted === true || Number(meta.deleted) === 1) {
+            return skipped("post_missing_or_deleted");
+        }
+
+        const tid = Number(meta.tid);
+        const uid = Number(meta.uid);
+
+        if (
+            !Number.isSafeInteger(tid) || tid <= 0 ||
+            !Number.isSafeInteger(uid) || uid < 0
+        ) {
+            return skipped("invalid_post_metadata");
+        }
+
+        const topic = await runStage(
+            pid,
+            "metadata_topic",
+            () => Topics.getTopic(tid),
+            options.onStage
+        );
+
+        if (
+            !topic ||
+            topic.deleted === true ||
+            Number(topic.deleted) === 1
+        ) {
+            return skipped("topic_missing_or_deleted");
+        }
+
+        const cid = Number(topic.cid);
+
+        if (!Number.isSafeInteger(cid) || cid <= 0) {
+            return skipped("invalid_topic_category");
+        }
+
+        const payload = {
+            type: "post",
+            pid,
+            tid,
+            uid,
+            cid,
+            timestamp: Number.isFinite(Number(meta.timestamp))
+                ? Number(meta.timestamp)
+                : 0,
+            title: typeof topic.title === "string"
+                ? topic.title
+                : "",
+            url: "/post/" + pid
+        };
+
+        const target = options.collection
+            ? { collection: options.collection }
+            : undefined;
+
+        const updated = await runStage(
+            pid,
+            "metadata_qdrant",
+            () => Qdrant.overwritePayload(
+                [pointId],
+                payload,
+                target
+            ),
+            options.onStage
+        );
+
+        if (updated === false) {
+            return skipped("collection_missing");
+        }
+
+        return {
+            updated: true,
+            skipped: false
+        };
+    });
+}
+
 async function indexPosts(pids = [], rawOptions = {}) {
     if (!Array.isArray(pids)) {
         throw new TypeError("Post IDs must be an array");
@@ -478,6 +586,7 @@ async function indexPosts(pids = [], rawOptions = {}) {
 module.exports = {
     createId,
     indexPost,
+    updatePostMetadata,
     indexPosts,
     removePost,
     setDirtyTracker,
