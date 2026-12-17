@@ -31,6 +31,7 @@ function loadIndexer(overrides = {}) {
                 pid,
                 tid: 20,
                 uid: 2,
+                timestamp: 1700000000000,
                 deleted: 0
             }),
             getPostContent: async () => {
@@ -41,7 +42,12 @@ function loadIndexer(overrides = {}) {
         "../nodebb/topics": {
             getTopic: async tid => {
                 calls.topicReads++;
-                return { tid, cid: 3, deleted: 0 };
+                return {
+                    tid,
+                    cid: 3,
+                    title: "Test topic title",
+                    deleted: 0
+                };
             }
         },
         "./embeddings": {
@@ -215,6 +221,9 @@ describe("AI indexer", () => {
         assert.equal(point.payload.tid, 20);
         assert.equal(point.payload.uid, 2);
         assert.equal(point.payload.cid, 3);
+        assert.equal(point.payload.timestamp, 1700000000000);
+        assert.equal(point.payload.title, "Test topic title");
+        assert.equal(point.payload.url, "/post/10");
         assert.deepEqual(point.vector, [0.1, 0.2, 0.3]);
     });
 

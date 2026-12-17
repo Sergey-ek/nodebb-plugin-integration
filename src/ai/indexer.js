@@ -412,7 +412,14 @@ async function indexPostUnlocked(pid, options = {}) {
                         pid,
                         tid,
                         uid,
-                        cid
+                        cid,
+                        timestamp: Number.isFinite(Number(meta.timestamp))
+                            ? Number(meta.timestamp)
+                            : 0,
+                        title: typeof topic.title === "string"
+                            ? topic.title
+                            : "",
+                        url: "/post/" + pid
                     }
                 }
             ],

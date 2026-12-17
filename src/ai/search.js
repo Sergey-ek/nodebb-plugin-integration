@@ -105,6 +105,15 @@ async function search(query, uid, limit = DEFAULT_LIMIT) {
                 pid,
                 tid,
                 cid,
+                timestamp: Number.isFinite(Number(payload.timestamp))
+                    ? Number(payload.timestamp)
+                    : null,
+                title: typeof payload.title === "string"
+                    ? payload.title
+                    : "",
+                url: typeof payload.url === "string" && payload.url
+                    ? payload.url
+                    : "/post/" + pid,
                 score: Number.isFinite(Number(candidate.score))
                     ? Number(candidate.score)
                     : 0
@@ -179,6 +188,13 @@ async function search(query, uid, limit = DEFAULT_LIMIT) {
                 tid: item.tid,
                 uid: Number(post.uid),
                 cid: currentCid,
+                timestamp: Number.isFinite(Number(post.timestamp))
+                    ? Number(post.timestamp)
+                    : item.timestamp,
+                title: typeof topic.title === "string" && topic.title
+                    ? topic.title
+                    : item.title,
+                url: item.url,
                 score: item.score,
                 content: post.content
             };

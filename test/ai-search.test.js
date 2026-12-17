@@ -31,7 +31,10 @@ function loadSearch(overrides = {}) {
                     type: "post",
                     pid: 10,
                     tid: 20,
-                    cid: 3
+                    cid: 3,
+                    timestamp: 1700000000000,
+                    title: "Stored topic title",
+                    url: "/post/10"
                 }
             }]
         },
@@ -43,6 +46,7 @@ function loadSearch(overrides = {}) {
                     pid: 10,
                     tid: 20,
                     uid: 2,
+                    timestamp: 1700000000000,
                     deleted: 0,
                     content: "Visible post"
                 }];
@@ -55,6 +59,7 @@ function loadSearch(overrides = {}) {
                 return [{
                     tid: 20,
                     cid: 3,
+                    title: "Current topic title",
                     deleted: 0
                 }];
             }
@@ -89,6 +94,9 @@ describe("AI semantic search", () => {
         assert.equal(result[0].pid, 10);
         assert.equal(result[0].tid, 20);
         assert.equal(result[0].cid, 3);
+        assert.equal(result[0].timestamp, 1700000000000);
+        assert.equal(result[0].title, "Current topic title");
+        assert.equal(result[0].url, "/post/10");
         assert.equal(result[0].content, "Visible post");
 
         assert.deepEqual(calls.postAcl, [{ pid: 10, uid: 5 }]);
